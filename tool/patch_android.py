@@ -47,9 +47,9 @@ if os.environ.get("KEYSTORE_BASE64", "").strip():
         blok = """    signingConfigs {
         create("release") {
             storeFile = file(System.getenv("KS_PATH"))
-            storePassword = System.getenv("KEYSTORE_PASSWORD")
-            keyAlias = System.getenv("KEY_ALIAS")
-            keyPassword = System.getenv("KEY_PASSWORD")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")?.trim()
+            keyAlias = System.getenv("KEY_ALIAS")?.trim()
+            keyPassword = System.getenv("KEY_PASSWORD")?.trim()
         }
     }
 
@@ -60,9 +60,9 @@ if os.environ.get("KEYSTORE_BASE64", "").strip():
         blok = """    signingConfigs {
         release {
             storeFile file(System.getenv("KS_PATH"))
-            storePassword System.getenv("KEYSTORE_PASSWORD")
-            keyAlias System.getenv("KEY_ALIAS")
-            keyPassword System.getenv("KEY_PASSWORD")
+            storePassword System.getenv("KEYSTORE_PASSWORD")?.trim()
+            keyAlias System.getenv("KEY_ALIAS")?.trim()
+            keyPassword System.getenv("KEY_PASSWORD")?.trim()
         }
     }
 
