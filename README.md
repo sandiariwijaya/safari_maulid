@@ -1,4 +1,12 @@
-# Aplikasi Android Safari Maulid (versi online)
+# Aplikasi Android Safari Maulid
+
+**Versi 2.0.0 (siap Google Play):** menarget Android 16 (API 36), dibangun dengan Flutter 3.38,
+tombol login admin disembunyikan (admin lewat browser), izin kamera dihapus, dan menu
+Pengaturan › Tentang aplikasi berisi tautan Kebijakan Privasi. Bahan Play Console ada di folder
+`playstore/` (ikon 512, feature graphic, 4 screenshot). APK khusus pengurus dengan tombol admin:
+build dengan `--dart-define=ADMIN=true` (jangan diunggah ke Play Store).
+
+## Catatan versi sebelumnya
 
 **Versi 1.3:** halaman depan berisi menu utama (Beranda, Jadwal, Kitab, Galeri, Sejarah,
 Pengurus, Legalitas, Panduan, **Login**), jam WIB & tanggal, pilihan 7 kitab, serta tombol

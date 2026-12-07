@@ -6,7 +6,7 @@ import re
 import sys
 
 NAMA_APP = "Safari Maulid"
-TARGET_SDK = "35"
+TARGET_SDK = "36"  # wajib Google Play sejak 31 Agustus 2026 (Android 16)
 
 man_path = "android/app/src/main/AndroidManifest.xml"
 man = open(man_path, encoding="utf-8").read()
@@ -14,10 +14,14 @@ man = re.sub(r'android:label="[^"]*"', f'android:label="{NAMA_APP}"', man, count
 IZIN = """
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-    <uses-permission android:name="android.permission.CAMERA"/>
-    <uses-feature android:name="android.hardware.camera" android:required="false"/>"""
-if "android.permission.CAMERA" not in man:
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>"""
+# izin kamera tidak lagi diminta: panel admin (upload foto) tidak dibuka di aplikasi versi Play Store
+if "android.permission.INTERNET" not in man:
     man = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + IZIN, man, count=1)
+if "WRITE_EXTERNAL_STORAGE" not in man:
+    man = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + '\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>', man, count=1)
+if "POST_NOTIFICATIONS" not in man:
+    man = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + '\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>', man, count=1)
 intents = """
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="http" /></intent>
@@ -85,6 +89,17 @@ if akt:
         os.remove(path)
     open(kt_path, "w", encoding="utf-8").write(f"""package {paket}
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.DownloadManager
+import android.app.PendingIntent
+import android.net.Uri
+import android.os.Environment
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.content.Context
+import android.os.Build
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -106,6 +121,73 @@ class MainActivity : FlutterActivity() {{
                     result.notImplemented()
                 }}
             }}
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "safarimaulid/unduh")
+            .setMethodCallHandler {{ call, result ->
+                if (call.method == "unduh") {{
+                    try {{
+                        result.success(unduh(call.argument<String>("url") ?: "", call.argument<String>("nama") ?: "", call.argument<String>("ua") ?: ""))
+                    }} catch (e: Exception) {{
+                        result.error("GAGAL", e.message, null)
+                    }}
+                }} else {{
+                    result.notImplemented()
+                }}
+            }}
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "safarimaulid/notif")
+            .setMethodCallHandler {{ call, result ->
+                if (call.method == "tampil") {{
+                    val id = (call.argument<Int>("id") ?: 1)
+                    val judul = call.argument<String>("judul") ?: "Safari Maulid"
+                    val isi = call.argument<String>("isi") ?: ""
+                    tampilNotif(id, judul, isi)
+                    result.success(null)
+                }} else {{
+                    result.notImplemented()
+                }}
+            }}
+    }}
+
+    private fun unduh(url: String, namaMinta: String, ua: String): String {{
+        val uri = Uri.parse(url)
+        var nama = namaMinta.map {{ if (it.isLetterOrDigit() || it == '.' || it == '-' || it == '_') it else '_' }}.joinToString("").trim('_')
+        if (nama.isEmpty()) nama = URLUtil.guessFileName(url, null, null)
+        val mime = android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(nama.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+        val folder = if (mime.startsWith("image/") || mime.startsWith("video/")) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
+        val req = DownloadManager.Request(uri)
+            .setTitle(nama)
+            .setDescription("Safari Maulid")
+            .setMimeType(mime)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalPublicDir(folder, "SafariMaulid/" + nama)
+        if (ua.isNotEmpty()) req.addRequestHeader("User-Agent", ua)
+        CookieManager.getInstance().getCookie(url)?.let {{ req.addRequestHeader("Cookie", it) }}
+        if (Build.VERSION.SDK_INT < 29) req.allowScanningByMediaScanner()
+        (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+        return nama
+    }}
+
+    private fun tampilNotif(id: Int, judul: String, isi: String) {{
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val kanal = "hari_istimewa"
+        if (Build.VERSION.SDK_INT >= 26) {{
+            nm.createNotificationChannel(
+                NotificationChannel(kanal, "Hari Istimewa", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }}
+        val buka = packageManager.getLaunchIntentForPackage(packageName)
+        val pi = PendingIntent.getActivity(
+            this, id, buka,
+            PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        )
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, kanal) else Notification.Builder(this)
+        b.setSmallIcon(android.R.drawable.star_on)
+            .setContentTitle(judul)
+            .setContentText(isi)
+            .setStyle(Notification.BigTextStyle().bigText(isi))
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+        nm.notify(id, b.build())
     }}
 }}
 """)

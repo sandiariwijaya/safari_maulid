@@ -13,10 +13,51 @@ import 'package:url_launcher/url_launcher.dart';
 /// Alamat website. Semua isi diambil dari website ini (online),
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
-const String kUa = 'SafariMaulidApp/1.4';
+const String kUa = 'SafariMaulidApp/2.0';
+const String kVersi = '2.0.0';
+
+/// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
+/// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
+const bool kAdminDiApp = bool.fromEnvironment('ADMIN', defaultValue: false);
 
 /// Saluran ke Android untuk menahan layar tetap menyala (lihat tool/patch_android.py).
 const MethodChannel kLayar = MethodChannel('safarimaulid/layar');
+const MethodChannel kNotif = MethodChannel('safarimaulid/notif');
+const MethodChannel kUnduh = MethodChannel('safarimaulid/unduh');
+
+/// Pengingat waktu istimewa (H-2 s/d hari H) dari web -> notifikasi di HP, sekali per hari.
+Future<void> tanganiHariIstimewa(List<dynamic> args) async {
+  try {
+    final daftar = (args.isNotEmpty && args.first is List) ? args.first as List : args;
+    if (daftar.isEmpty) return;
+    final p = await SharedPreferences.getInstance();
+    final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+    final hariIni = '${now.year}-${now.month}-${now.day}';
+    final sudah = p.getStringList('notif_hari') ?? <String>[];
+    final baru = <String>[for (final x in sudah) if (x.startsWith('$hariIni|')) x];
+    var izinDiminta = false;
+    for (final e in daftar) {
+      if (e is! Map) continue;
+      final nama = (e['nama'] ?? '').toString();
+      final label = (e['label'] ?? '').toString();
+      final tgl = (e['tanggal'] ?? '').toString();
+      final kunci = '$hariIni|$nama';
+      if (nama.isEmpty || baru.contains(kunci)) continue;
+      if (!izinDiminta) {
+        izinDiminta = true;
+        final st = await Permission.notification.request();
+        if (!st.isGranted) return;
+      }
+      await kNotif.invokeMethod('tampil', {
+        'id': nama.hashCode & 0x7fffffff,
+        'judul': '⭐ $label: $nama',
+        'isi': '$tgl — buka Safari Maulid untuk melihat amalannya.',
+      });
+      baru.add(kunci);
+    }
+    await p.setStringList('notif_hari', baru);
+  } catch (_) {}
+}
 const List<String> kHostSendiri = ['safarimaulid.web.id', 'www.safarimaulid.web.id'];
 const String kYoutube = 'https://www.youtube.com/@AlHidayahMedia-85';
 const String kInstagram = 'https://www.instagram.com/safari_maulid/';
@@ -233,8 +274,9 @@ class Menu {
 }
 
 const List<Menu> kMenu = [
-  Menu(Icons.event_note_rounded, 'Jadwal', 'jadwal.php'),
   Menu(Icons.menu_book_rounded, 'Kitab', 'kitab.php'),
+  Menu(Icons.star_rounded, 'Waktu Istimewa', 'hari.php'),
+  Menu(Icons.event_note_rounded, 'Jadwal', 'jadwal.php'),
   Menu(Icons.photo_library_rounded, 'Galeri', 'gallery.php'),
   Menu(Icons.history_edu_rounded, 'Sejarah', 'sejarah.php'),
   Menu(Icons.groups_rounded, 'Pengurus', 'struktur.php'),
@@ -365,6 +407,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
           cacheEnabled: true,
           applicationNameForUserAgent: kUa,
         ),
+        onWebViewCreated: (c) => c.addJavaScriptHandler(handlerName: 'hariIstimewa', callback: tanganiHariIstimewa),
       );
       _sinkron!.run();
       Future.delayed(const Duration(minutes: 3), () {
@@ -421,11 +464,12 @@ class _HalamanUtamaState extends State<HalamanUtama> {
                     style: TextStyle(color: t.aksen, fontSize: 10, letterSpacing: 1.8, fontWeight: FontWeight.w700)),
               ]),
             ),
-            IconButton(
-              tooltip: 'Login admin',
-              icon: const Icon(Icons.login_rounded, color: Colors.white),
-              onPressed: () => bukaHalaman(context, 'admin/login.php', 'Login'),
-            ),
+            if (kAdminDiApp)
+              IconButton(
+                tooltip: 'Login admin',
+                icon: const Icon(Icons.login_rounded, color: Colors.white),
+                onPressed: () => bukaHalaman(context, 'admin/login.php', 'Login'),
+              ),
             IconButton(
               tooltip: 'Pengaturan',
               icon: const Icon(Icons.settings_rounded, color: Colors.white),
@@ -1126,6 +1170,24 @@ class HalamanPengaturan extends StatelessWidget {
               ),
             ),
 
+            const _JudulAtur('Tentang aplikasi', 'Safari Maulid Karesidenan Madiun — versi $kVersi'),
+            _Kartu(
+              child: Column(children: [
+                ListTile(
+                  leading: Icon(Icons.privacy_tip_rounded, color: t.utama),
+                  title: const Text('Kebijakan Privasi'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => bukaHalaman(context, 'kebijakan-privasi.php', 'Kebijakan Privasi'),
+                ),
+                ListTile(
+                  leading: Icon(Icons.language_rounded, color: t.utama),
+                  title: const Text('Website safarimaulid.web.id'),
+                  trailing: const Icon(Icons.open_in_new_rounded, size: 20),
+                  onTap: () => bukaLuar(kWeb),
+                ),
+              ]),
+            ),
+
             const SizedBox(height: 14),
             Center(
               child: TextButton.icon(
@@ -1324,6 +1386,24 @@ class _HalamanWebState extends State<HalamanWeb> {
       ..showSnackBar(SnackBar(content: Text(t), behavior: SnackBarBehavior.floating, backgroundColor: kMaroonDeep));
   }
 
+  /// Unduh berkas (foto galeri, dll.) lewat DownloadManager Android -> folder Pictures/Download "SafariMaulid".
+  Future<bool> _unduh(String url, String nama) async {
+    if (url.isEmpty || !(url.startsWith('http://') || url.startsWith('https://'))) return false;
+    try {
+      // Android 9 ke bawah perlu izin penyimpanan
+      if (Platform.isAndroid) {
+        final st = await Permission.storage.status;
+        if (!st.isGranted) await Permission.storage.request();
+      }
+      final berkas = await kUnduh.invokeMethod<String>('unduh', {'url': url, 'nama': nama, 'ua': kUa});
+      _pesan('Mengunduh ${berkas ?? 'berkas'}… lihat di notifikasi / Galeri');
+      return true;
+    } catch (_) {
+      _pesan('Gagal mengunduh, membuka di browser…');
+      return false;
+    }
+  }
+
   Future<void> _bukaLuar(Uri u) async {
     try {
       final ok = await launchUrl(u, mode: LaunchMode.externalApplication);
@@ -1432,7 +1512,25 @@ class _HalamanWebState extends State<HalamanWeb> {
                 textZoom: Atur.i.webZoom,
                 applicationNameForUserAgent: kUa,
               ),
-              onWebViewCreated: (c) => _web = c,
+              onWebViewCreated: (c) {
+                _web = c;
+                c.addJavaScriptHandler(handlerName: 'hariIstimewa', callback: tanganiHariIstimewa);
+                c.addJavaScriptHandler(
+                  handlerName: 'unduh',
+                  callback: (a) async => _unduh(a.isNotEmpty ? '${a[0]}' : '', a.length > 1 ? '${a[1]}' : ''),
+                );
+                c.addJavaScriptHandler(
+                  handlerName: 'cetak',
+                  callback: (a) async {
+                    try {
+                      await c.printCurrentPage();
+                      return true;
+                    } catch (_) {
+                      return false;
+                    }
+                  },
+                );
+              },
               onTitleChanged: (c, t) {
                 final j = _rapikanJudul(t);
                 if (j != _judul) setState(() => _judul = j);
@@ -1464,6 +1562,11 @@ class _HalamanWebState extends State<HalamanWeb> {
                   return NavigationActionPolicy.ALLOW;
                 }
                 if ((skema == 'http' || skema == 'https') && _hostSendiri(u)) {
+                  // panel admin tidak dibuka di dalam aplikasi versi Play Store -> buka di browser
+                  if (!kAdminDiApp && aksi.isForMainFrame && u.path.startsWith('/admin')) {
+                    await _bukaLuar(u);
+                    return NavigationActionPolicy.CANCEL;
+                  }
                   // tautan ke beranda web (logo, keluar admin, dsb.) -> kembali ke menu utama aplikasi
                   if (aksi.isForMainFrame && _halamanBeranda(u)) {
                     _keMenu();
@@ -1475,7 +1578,13 @@ class _HalamanWebState extends State<HalamanWeb> {
                 return NavigationActionPolicy.CANCEL;
               },
               onDownloadStartRequest: (c, req) async {
-                await _bukaLuar(req.url);
+                final u = req.url;
+                final skema = u.scheme.toLowerCase();
+                if (skema == 'http' || skema == 'https') {
+                  final ok = await _unduh(u.toString(), req.suggestedFilename ?? '');
+                  if (ok) return;
+                }
+                await _bukaLuar(u);
               },
               onPermissionRequest: (c, req) async {
                 if (req.resources.contains(PermissionResourceType.CAMERA)) {
