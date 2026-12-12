@@ -13,8 +13,8 @@ import 'package:url_launcher/url_launcher.dart';
 /// Alamat website. Semua isi diambil dari website ini (online),
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
-const String kUa = 'SafariMaulidApp/2.0';
-const String kVersi = '2.0.0';
+const String kUa = 'SafariMaulidApp/2.1';
+const String kVersi = '2.1.0';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -26,6 +26,37 @@ const MethodChannel kNotif = MethodChannel('safarimaulid/notif');
 const MethodChannel kUnduh = MethodChannel('safarimaulid/unduh');
 
 /// Pengingat waktu istimewa (H-2 s/d hari H) dari web -> notifikasi di HP, sekali per hari.
+/// Daftar waktu istimewa terdekat (dikirim halaman web) untuk pita di halaman depan.
+final ValueNotifier<List<Map<String, dynamic>>> kHariPita = ValueNotifier(const []);
+
+String _kunciHariIni() {
+  final now = DateTime.now().toUtc().add(const Duration(hours: 7));
+  return '${now.year}-${now.month}-${now.day}';
+}
+
+List<Map<String, dynamic>> _rapikanPita(dynamic data) => [
+      if (data is List)
+        for (final e in data)
+          if (e is Map && (e['nama'] ?? '').toString().isNotEmpty) Map<String, dynamic>.from(e),
+    ];
+
+Future<void> tanganiHariPita(List<dynamic> args) async {
+  try {
+    final daftar = _rapikanPita((args.isNotEmpty && args.first is List) ? args.first : args);
+    kHariPita.value = daftar;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('hari_pita', jsonEncode({'tgl': _kunciHariIni(), 'data': daftar}));
+  } catch (_) {}
+}
+
+Future<void> muatHariPita() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    final j = jsonDecode(p.getString('hari_pita') ?? '{}');
+    if (j is Map && j['tgl'] == _kunciHariIni()) kHariPita.value = _rapikanPita(j['data']);
+  } catch (_) {}
+}
+
 Future<void> tanganiHariIstimewa(List<dynamic> args) async {
   try {
     final daftar = (args.isNotEmpty && args.first is List) ? args.first as List : args;
@@ -74,6 +105,7 @@ const Color kMuted = Color(0xFF85745F);
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Atur.i.muat();
+  await muatHariPita();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
@@ -133,6 +165,7 @@ const List<Tema> kTema = [
 const List<(String, String)> kBagian = [
   ('jam', 'Jam & tanggal'),
   ('jalan', 'Tulisan berjalan jadwal hari ini'),
+  ('istimewa', 'Pengingat waktu istimewa'),
   ('menu', 'Menu utama'),
   ('kitab', 'Pilihan kitab'),
   ('ikuti', 'Ikuti kami (YouTube, Instagram, Website)'),
@@ -154,6 +187,7 @@ class Atur extends ChangeNotifier {
   double skalaHuruf = 1.0;
   double skalaIkon = 1.0;
   double kecepatanJalan = 1.0;
+  bool jalanKosong = true; // tampilkan tulisan berjalan walau tidak ada jadwal
   // halaman web
   int webZoom = 100;
   bool webTerjemah = true;
@@ -175,7 +209,14 @@ class Atur extends ChangeNotifier {
   Future<void> muat() async {
     try {
       final p = _p = await SharedPreferences.getInstance();
-      urutanBagian = _rapikan(p.getStringList('urutanBagian'), [for (final b in kBagian) b.$1]);
+      final simpanBagian = p.getStringList('urutanBagian');
+      urutanBagian = _rapikan(simpanBagian, [for (final b in kBagian) b.$1]);
+      // bagian baru diletakkan tepat di bawah tulisan berjalan
+      if (simpanBagian != null && !simpanBagian.contains('istimewa')) {
+        urutanBagian.remove('istimewa');
+        final j = urutanBagian.indexOf('jalan');
+        urutanBagian.insert(j < 0 ? 0 : j + 1, 'istimewa');
+      }
       bagianSembunyi = (p.getStringList('bagianSembunyi') ?? const <String>[]).toSet();
       urutanMenu = _rapikan(p.getStringList('urutanMenu'), [for (final m in kMenu) m.judul]);
       menuSembunyi = (p.getStringList('menuSembunyi') ?? const <String>[]).toSet();
@@ -184,6 +225,7 @@ class Atur extends ChangeNotifier {
       skalaHuruf = p.getDouble('skalaHuruf') ?? 1.0;
       skalaIkon = p.getDouble('skalaIkon') ?? 1.0;
       kecepatanJalan = p.getDouble('kecepatanJalan') ?? 1.0;
+      jalanKosong = p.getBool('jalanKosong') ?? true;
       webZoom = p.getInt('webZoom') ?? 100;
       webTerjemah = p.getBool('webTerjemah') ?? true;
       webHurufArab = p.getInt('webHurufArab') ?? 30;
@@ -213,6 +255,7 @@ class Atur extends ChangeNotifier {
     await p.setDouble('skalaHuruf', skalaHuruf);
     await p.setDouble('skalaIkon', skalaIkon);
     await p.setDouble('kecepatanJalan', kecepatanJalan);
+    await p.setBool('jalanKosong', jalanKosong);
     await p.setInt('webZoom', webZoom);
     await p.setBool('webTerjemah', webTerjemah);
     await p.setInt('webHurufArab', webHurufArab);
@@ -231,6 +274,7 @@ class Atur extends ChangeNotifier {
     skalaHuruf = 1.0;
     skalaIkon = 1.0;
     kecepatanJalan = 1.0;
+    jalanKosong = true;
     webZoom = 100;
     webTerjemah = true;
     webHurufArab = 30;
@@ -290,6 +334,10 @@ const List<(String, String, String)> kKitab = [
   ('burdah', 'Qosidah Burdah', 'قَصِيْدَةُ الْبُرْدَةْ'),
   ('ummy', 'Sholawat Ummy', 'صَلَوَاتُ الْأُمِّيْ'),
   ('yasin', 'Surat Yaasin', 'سُوْرَةُ يٰسۤ'),
+  ('tahlil', 'Tahlil', 'تَهْلِيْلٌ'),
+  ('kahfi', 'Surat Al-Kahfi', 'سُوْرَةُ الْكَهْفِ'),
+  ('waqiah', "Surat Al-Waqi'ah", 'سُوْرَةُ الْوَاقِعَةِ'),
+  ('mulk', 'Surat Al-Mulk', 'سُوْرَةُ الْمُلْكِ'),
   ('wirdul', 'Wirdul Shoghir', 'الْوِرْدُ الصَّغِيْرْ'),
   ('tambahan', 'Tambahan', 'تَتِمَّةٌ'),
 ];
@@ -407,7 +455,10 @@ class _HalamanUtamaState extends State<HalamanUtama> {
           cacheEnabled: true,
           applicationNameForUserAgent: kUa,
         ),
-        onWebViewCreated: (c) => c.addJavaScriptHandler(handlerName: 'hariIstimewa', callback: tanganiHariIstimewa),
+        onWebViewCreated: (c) {
+          c.addJavaScriptHandler(handlerName: 'hariIstimewa', callback: tanganiHariIstimewa);
+          c.addJavaScriptHandler(handlerName: 'hariPita', callback: tanganiHariPita);
+        },
       );
       _sinkron!.run();
       Future.delayed(const Duration(minutes: 3), () {
@@ -509,7 +560,10 @@ class _HalamanUtamaState extends State<HalamanUtama> {
 
     Widget? bagian(String kode) {
       switch (kode) {
+        case 'istimewa':
+          return _PitaIstimewa(tema: t);
         case 'jalan':
+          if (!a.jalanKosong && _jadwal != null && _jadwal!.isEmpty) return null;
           return Material(
             color: t.aksen,
             child: InkWell(
@@ -998,6 +1052,15 @@ class HalamanPengaturan extends StatelessWidget {
                       }),
                     ),
                 ],
+              ),
+            ),
+            _Kartu(
+              child: SwitchListTile(
+                title: const Text('Tampilkan "Tidak ada jadwal Safari"', style: TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: const Text('Jika dimatikan, tulisan berjalan hanya muncul saat ada jadwal Safari hari ini'),
+                value: a.jalanKosong,
+                activeTrackColor: t.utama,
+                onChanged: (v) => a.ubah((x) => x.jalanKosong = v),
               ),
             ),
 
@@ -1515,6 +1578,7 @@ class _HalamanWebState extends State<HalamanWeb> {
               onWebViewCreated: (c) {
                 _web = c;
                 c.addJavaScriptHandler(handlerName: 'hariIstimewa', callback: tanganiHariIstimewa);
+                c.addJavaScriptHandler(handlerName: 'hariPita', callback: tanganiHariPita);
                 c.addJavaScriptHandler(
                   handlerName: 'unduh',
                   callback: (a) async => _unduh(a.isNotEmpty ? '${a[0]}' : '', a.length > 1 ? '${a[1]}' : ''),
@@ -1651,6 +1715,110 @@ class _LayarOffline extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+}
+
+
+/// Pita pengingat waktu istimewa; bila lebih dari satu, berganti otomatis bergulir ke atas.
+class _PitaIstimewa extends StatefulWidget {
+  final Tema tema;
+  const _PitaIstimewa({required this.tema});
+  @override
+  State<_PitaIstimewa> createState() => _PitaIstimewaState();
+}
+
+class _PitaIstimewaState extends State<_PitaIstimewa> {
+  Timer? _t;
+  int _ke = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(milliseconds: 3800), (_) {
+      final n = kHariPita.value.length;
+      if (mounted && n > 1) setState(() => _ke = (_ke + 1) % n);
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<List<Map<String, dynamic>>>(
+      valueListenable: kHariPita,
+      builder: (context, daftar, _) {
+        if (daftar.isEmpty) return const SizedBox.shrink();
+        final ke = _ke % daftar.length;
+        final d = daftar[ke];
+        final hariIni = (d['sisa'] ?? 1) == 0;
+        final t = widget.tema;
+        void buka() => bukaHalaman(context, 'hari.php#h-${d['id']}', 'Waktu Istimewa');
+        final isi = Row(
+          key: ValueKey('p_$ke${d['nama']}'),
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: hariIni ? t.utama : const Color(0xFFF3E6C4),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                '${d['label']}${daftar.length > 1 ? '  ${ke + 1}/${daftar.length}' : ''}',
+                style: TextStyle(color: hariIni ? Colors.white : t.gelap, fontSize: 10.5, fontWeight: FontWeight.w800),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${d['nama']}${hariIni ? '' : ' · ${d['tanggal'] ?? ''}'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+            ),
+          ],
+        );
+        return Material(
+          color: const Color(0xFF14633F),
+          child: InkWell(
+            onTap: buka,
+            child: SizedBox(
+              height: 36,
+              child: Row(children: [
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10),
+                  child: Text('⭐', style: TextStyle(fontSize: 16)),
+                ),
+                Expanded(
+                  child: ClipRect(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 550),
+                      transitionBuilder: (child, anim) {
+                        final masuk = child.key == isi.key;
+                        final geser = Tween<Offset>(begin: masuk ? const Offset(0, 1) : const Offset(0, -1), end: Offset.zero).animate(anim);
+                        return SlideTransition(position: geser, child: FadeTransition(opacity: anim, child: child));
+                      },
+                      layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, if (cur != null) cur]),
+                      child: isi,
+                    ),
+                  ),
+                ),
+                Container(
+                  margin: const EdgeInsets.fromLTRB(8, 0, 8, 0),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: t.aksen, borderRadius: BorderRadius.circular(20)),
+                  child: Text('Lihat →', style: TextStyle(color: t.gelap, fontWeight: FontWeight.w800, fontSize: 11.5)),
+                ),
+              ]),
+            ),
+          ),
+        );
+      },
     );
   }
 }
