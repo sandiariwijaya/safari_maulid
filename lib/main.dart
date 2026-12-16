@@ -13,8 +13,8 @@ import 'package:url_launcher/url_launcher.dart';
 /// Alamat website. Semua isi diambil dari website ini (online),
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
-const String kUa = 'SafariMaulidApp/2.1';
-const String kVersi = '2.1.0';
+const String kUa = 'SafariMaulidApp/2.2';
+const String kVersi = '2.2.0';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -218,7 +218,14 @@ class Atur extends ChangeNotifier {
         urutanBagian.insert(j < 0 ? 0 : j + 1, 'istimewa');
       }
       bagianSembunyi = (p.getStringList('bagianSembunyi') ?? const <String>[]).toSet();
-      urutanMenu = _rapikan(p.getStringList('urutanMenu'), [for (final m in kMenu) m.judul]);
+      final simpanMenu = p.getStringList('urutanMenu');
+      urutanMenu = _rapikan(simpanMenu, [for (final m in kMenu) m.judul]);
+      // menu baru "Kalender" diletakkan tepat sesudah Waktu Istimewa
+      if (simpanMenu != null && !simpanMenu.contains('Kalender')) {
+        urutanMenu.remove('Kalender');
+        final j = urutanMenu.indexOf('Waktu Istimewa');
+        urutanMenu.insert(j < 0 ? urutanMenu.length : j + 1, 'Kalender');
+      }
       menuSembunyi = (p.getStringList('menuSembunyi') ?? const <String>[]).toSet();
       kolom = p.getInt('kolom') ?? 3;
       temaKe = p.getInt('tema') ?? 0;
@@ -320,6 +327,7 @@ class Menu {
 const List<Menu> kMenu = [
   Menu(Icons.menu_book_rounded, 'Kitab', 'kitab.php'),
   Menu(Icons.star_rounded, 'Waktu Istimewa', 'hari.php'),
+  Menu(Icons.calendar_month_rounded, 'Kalender', 'kalender.php'),
   Menu(Icons.event_note_rounded, 'Jadwal', 'jadwal.php'),
   Menu(Icons.photo_library_rounded, 'Galeri', 'gallery.php'),
   Menu(Icons.history_edu_rounded, 'Sejarah', 'sejarah.php'),
