@@ -20,6 +20,30 @@ if "android.permission.INTERNET" not in man:
     man = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + IZIN, man, count=1)
 if "WRITE_EXTERNAL_STORAGE" not in man:
     man = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + '\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>', man, count=1)
+IZIN_SHOLAT = [
+    "android.permission.ACCESS_COARSE_LOCATION",
+    "android.permission.ACCESS_FINE_LOCATION",
+    "android.permission.RECEIVE_BOOT_COMPLETED",
+    "android.permission.SCHEDULE_EXACT_ALARM",
+    "android.permission.VIBRATE",
+    "android.permission.WAKE_LOCK",
+]
+for izin in IZIN_SHOLAT:
+    if izin not in man:
+        man = re.sub(r"(<manifest[^>]*>)", lambda m, z=izin: m.group(1) + f'\n    <uses-permission android:name="{z}"/>', man, count=1)
+PENERIMA = """
+        <receiver android:name=".SholatReceiver" android:exported="false"/>
+        <receiver android:name=".SholatBootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+            </intent-filter>
+        </receiver>
+    </application>"""
+if "SholatReceiver" not in man:
+    man = man.replace("</application>", PENERIMA.lstrip("\n"), 1)
 if "POST_NOTIFICATIONS" not in man:
     man = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + '\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>', man, count=1)
 intents = """
@@ -94,6 +118,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.DownloadManager
 import android.app.PendingIntent
+import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.webkit.CookieManager
@@ -133,16 +158,94 @@ class MainActivity : FlutterActivity() {{
                     result.notImplemented()
                 }}
             }}
+        saluranSholat(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "safarimaulid/notif")
             .setMethodCallHandler {{ call, result ->
                 if (call.method == "tampil") {{
                     val id = (call.argument<Int>("id") ?: 1)
                     val judul = call.argument<String>("judul") ?: "Safari Maulid"
                     val isi = call.argument<String>("isi") ?: ""
-                    tampilNotif(id, judul, isi)
+                    val kunci = call.argument<String>("kunci")
+                    if (kunci == null) tampilNotif(id, judul, isi)
+                    else if (Sholat.atur(this).optBoolean("istimewa", true) && Sholat.tandai(this, kunci)) tampilNotif(id, judul, isi)
                     result.success(null)
                 }} else {{
                     result.notImplemented()
+                }}
+            }}
+    }}
+
+    private fun saluranSholat(flutterEngine: FlutterEngine) {{
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "safarimaulid/sholat")
+            .setMethodCallHandler {{ call, result ->
+                try {{
+                    when (call.method) {{
+                        "atur" -> result.success(Sholat.atur(this).toString())
+                        "simpanAtur" -> {{
+                            Sholat.simpanAtur(this, call.arguments as? String ?: "{{}}")
+                            Sholat.jadwalkan(this)
+                            result.success(null)
+                        }}
+                        "hitung" -> {{
+                            val c = java.util.Calendar.getInstance()
+                            c.set(call.argument<Int>("y") ?: c.get(java.util.Calendar.YEAR),
+                                (call.argument<Int>("m") ?: (c.get(java.util.Calendar.MONTH) + 1)) - 1,
+                                call.argument<Int>("d") ?: c.get(java.util.Calendar.DAY_OF_MONTH), 12, 0, 0)
+                            result.success(HashMap(Sholat.hitungHari(this, c)))
+                        }}
+                        "jadwalkan" -> {{ Sholat.jadwalkan(this); result.success(null) }}
+                        "status" -> result.success(hashMapOf(
+                            "notif" to Sholat.bolehNotif(this),
+                            "tepat" to Sholat.bolehTepat(this),
+                            "lokasi" to Sholat.izinLokasi(this),
+                            "adzan" to (resources.getIdentifier("adzan", "raw", packageName) != 0),
+                            "baterai" to (Build.VERSION.SDK_INT < 23 ||
+                                (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName))
+                        ))
+                        "lokasi" -> Sholat.ambilLokasi(this) {{ l ->
+                            if (l == null) {{
+                                result.success(null)
+                            }} else {{
+                                Thread {{
+                                    var nama = Sholat.namaTempat(this, l.latitude, l.longitude)
+                                    if (nama.isEmpty()) nama = String.format(java.util.Locale.US, "%.4f, %.4f", l.latitude, l.longitude)
+                                    val o = org.json.JSONObject()
+                                    o.put("lat", l.latitude); o.put("lng", l.longitude); o.put("nama", nama)
+                                    Sholat.simpanAtur(this, o.toString())
+                                    try {{ Sholat.jadwalkan(this) }} catch (e: Exception) {{ }}
+                                    runOnUiThread {{ result.success(hashMapOf("lat" to l.latitude, "lng" to l.longitude, "nama" to nama)) }}
+                                }}.start()
+                            }}
+                        }}
+                        "tes" -> {{ Sholat.notifSholat(this, call.arguments as? String ?: "dzuhur", null); result.success(null) }}
+                        "simpanIstimewa" -> {{
+                            Sholat.simpanIstimewa(this, call.arguments as? String ?: "[]")
+                            Sholat.jadwalkan(this)
+                            result.success(null)
+                        }}
+                        "bukaIzinAlarm" -> {{
+                            if (Build.VERSION.SDK_INT >= 31) {{
+                                startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + packageName)))
+                            }}
+                            result.success(null)
+                        }}
+                        "bukaBaterai" -> {{
+                            if (Build.VERSION.SDK_INT >= 23) {{
+                                startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }}
+                            result.success(null)
+                        }}
+                        "bukaNotif" -> {{
+                            val i = if (Build.VERSION.SDK_INT >= 26) Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                            else Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName))
+                            startActivity(i)
+                            result.success(null)
+                        }}
+                        else -> result.notImplemented()
+                    }}
+                }} catch (e: Exception) {{
+                    result.error("GAGAL", e.message, null)
                 }}
             }}
     }}
@@ -192,7 +295,27 @@ class MainActivity : FlutterActivity() {{
 }}
 """)
     print("MainActivity OK:", kt_path)
+    sholat = open("tool/android/Sholat.kt", encoding="utf-8").read().replace("__PAKET__", paket)
+    open(os.path.join(os.path.dirname(kt_path), "Sholat.kt"), "w", encoding="utf-8").write(sholat)
+    print("Sholat.kt OK")
 else:
     print("MainActivity tidak ditemukan")
+
+# ---------- suara adzan: letakkan file di folder adzan/ (adzan.mp3 & adzan_subuh.mp3, boleh .ogg)
+import shutil
+raw = "android/app/src/main/res/raw"
+for nama in ("adzan", "adzan_subuh"):
+    for ext in (".mp3", ".ogg", ".m4a"):
+        src = os.path.join("adzan", nama + ext)
+        if os.path.exists(src):
+            os.makedirs(raw, exist_ok=True)
+            shutil.copy(src, os.path.join(raw, nama + ext))
+            print("Suara", nama + ext, "OK")
+            break
+    else:
+        print("Suara", nama, "tidak ada - memakai nada alarm bawaan HP")
+keep = os.path.join(raw, "keep.xml")
+if os.path.isdir(raw):
+    open(keep, "w", encoding="utf-8").write('<?xml version="1.0" encoding="utf-8"?>\n<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@raw/*" />\n')
 
 sys.exit(0)

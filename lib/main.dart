@@ -10,11 +10,13 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'sholat.dart';
+
 /// Alamat website. Semua isi diambil dari website ini (online),
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
-const String kUa = 'SafariMaulidApp/2.2';
-const String kVersi = '2.2.0';
+const String kUa = 'SafariMaulidApp/2.3';
+const String kVersi = '2.3.0';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -83,6 +85,7 @@ Future<void> tanganiHariIstimewa(List<dynamic> args) async {
         'id': nama.hashCode & 0x7fffffff,
         'judul': '⭐ $label: $nama',
         'isi': '$tgl — buka Safari Maulid untuk melihat amalannya.',
+        'kunci': nama,
       });
       baru.add(kunci);
     }
@@ -166,6 +169,7 @@ const List<(String, String)> kBagian = [
   ('jam', 'Jam & tanggal'),
   ('jalan', 'Tulisan berjalan jadwal hari ini'),
   ('istimewa', 'Pengingat waktu istimewa'),
+  ('sholat', 'Waktu sholat berikutnya'),
   ('menu', 'Menu utama'),
   ('kitab', 'Pilihan kitab'),
   ('ikuti', 'Ikuti kami (YouTube, Instagram, Website)'),
@@ -217,6 +221,11 @@ class Atur extends ChangeNotifier {
         final j = urutanBagian.indexOf('jalan');
         urutanBagian.insert(j < 0 ? 0 : j + 1, 'istimewa');
       }
+      if (simpanBagian != null && !simpanBagian.contains('sholat')) {
+        urutanBagian.remove('sholat');
+        final j = urutanBagian.indexOf('istimewa');
+        urutanBagian.insert(j < 0 ? 0 : j + 1, 'sholat');
+      }
       bagianSembunyi = (p.getStringList('bagianSembunyi') ?? const <String>[]).toSet();
       final simpanMenu = p.getStringList('urutanMenu');
       urutanMenu = _rapikan(simpanMenu, [for (final m in kMenu) m.judul]);
@@ -225,6 +234,11 @@ class Atur extends ChangeNotifier {
         urutanMenu.remove('Kalender');
         final j = urutanMenu.indexOf('Waktu Istimewa');
         urutanMenu.insert(j < 0 ? urutanMenu.length : j + 1, 'Kalender');
+      }
+      // menu baru "Waktu Sholat" diletakkan paling depan
+      if (simpanMenu != null && !simpanMenu.contains('Waktu Sholat')) {
+        urutanMenu.remove('Waktu Sholat');
+        urutanMenu.insert(0, 'Waktu Sholat');
       }
       menuSembunyi = (p.getStringList('menuSembunyi') ?? const <String>[]).toSet();
       kolom = p.getInt('kolom') ?? 3;
@@ -325,6 +339,7 @@ class Menu {
 }
 
 const List<Menu> kMenu = [
+  Menu(Icons.access_time_filled_rounded, 'Waktu Sholat', '#sholat'),
   Menu(Icons.menu_book_rounded, 'Kitab', 'kitab.php'),
   Menu(Icons.star_rounded, 'Waktu Istimewa', 'hari.php'),
   Menu(Icons.calendar_month_rounded, 'Kalender', 'kalender.php'),
@@ -341,8 +356,7 @@ const List<(String, String, String)> kKitab = [
   ('simtud', 'Maulid Simtudduror', 'سِمْطُ الدُّرَرْ'),
   ('burdah', 'Qosidah Burdah', 'قَصِيْدَةُ الْبُرْدَةْ'),
   ('ummy', 'Sholawat Ummy', 'صَلَوَاتُ الْأُمِّيْ'),
-  ('yasin', 'Surat Yaasin', 'سُوْرَةُ يٰسۤ'),
-  ('tahlil', 'Tahlil', 'تَهْلِيْلٌ'),
+  ('yasin', 'Surat Yaasin + Tahlil', 'سُوْرَةُ يٰسۤ'),
   ('kahfi', 'Surat Al-Kahfi', 'سُوْرَةُ الْكَهْفِ'),
   ('waqiah', "Surat Al-Waqi'ah", 'سُوْرَةُ الْوَاقِعَةِ'),
   ('mulk', 'Surat Al-Mulk', 'سُوْرَةُ الْمُلْكِ'),
@@ -383,6 +397,10 @@ class _HalamanUtamaState extends State<HalamanUtama> {
     });
     _mulaiSinkron();
     _ambilJadwal();
+    SholatApp.i.mulai();
+    Future.delayed(const Duration(milliseconds: 1500), () {
+      if (mounted) tampilkanIklan(context);
+    });
   }
 
   List<Map<String, dynamic>>? _jadwal; // jadwal hari ini (null = belum dimuat)
@@ -466,6 +484,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
         onWebViewCreated: (c) {
           c.addJavaScriptHandler(handlerName: 'hariIstimewa', callback: tanganiHariIstimewa);
           c.addJavaScriptHandler(handlerName: 'hariPita', callback: tanganiHariPita);
+          c.addJavaScriptHandler(handlerName: 'hariJadwal', callback: tanganiHariJadwal);
         },
       );
       _sinkron!.run();
@@ -570,6 +589,8 @@ class _HalamanUtamaState extends State<HalamanUtama> {
       switch (kode) {
         case 'istimewa':
           return _PitaIstimewa(tema: t);
+        case 'sholat':
+          return PitaSholat(tema: t);
         case 'jalan':
           if (!a.jalanKosong && _jadwal != null && _jadwal!.isEmpty) return null;
           return Material(
@@ -822,7 +843,9 @@ class _KotakMenu extends StatelessWidget {
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => bukaHalaman(context, menu.alamat, menu.judul),
+        onTap: () => menu.alamat == '#sholat'
+            ? Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HalamanSholat()))
+            : bukaHalaman(context, menu.alamat, menu.judul),
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
@@ -1587,6 +1610,7 @@ class _HalamanWebState extends State<HalamanWeb> {
                 _web = c;
                 c.addJavaScriptHandler(handlerName: 'hariIstimewa', callback: tanganiHariIstimewa);
                 c.addJavaScriptHandler(handlerName: 'hariPita', callback: tanganiHariPita);
+          c.addJavaScriptHandler(handlerName: 'hariJadwal', callback: tanganiHariJadwal);
                 c.addJavaScriptHandler(
                   handlerName: 'unduh',
                   callback: (a) async => _unduh(a.isNotEmpty ? '${a[0]}' : '', a.length > 1 ? '${a[1]}' : ''),

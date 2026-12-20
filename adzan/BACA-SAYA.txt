@@ -1,0 +1,10 @@
+SUARA ADZAN APLIKASI SAFARI MAULID
+==================================
+Letakkan file suara adzan di folder ini (folder "adzan" di repo GitHub), lalu build ulang:
+
+  adzan.mp3        -> adzan Dzuhur, Ashar, Maghrib, Isya (dan Subuh bila file subuh tidak ada)
+  adzan_subuh.mp3  -> (boleh tidak ada) adzan Subuh yang memakai "Ash-sholatu khairum minan naum"
+
+Format boleh .mp3, .ogg atau .m4a. Nama file harus persis seperti di atas (huruf kecil).
+Saran: mono, 64 kbps, ukuran 1-2 MB supaya aplikasi tetap ringan.
+Kalau folder ini kosong, aplikasi memakai nada alarm bawaan HP.
