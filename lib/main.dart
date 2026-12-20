@@ -235,6 +235,12 @@ class Atur extends ChangeNotifier {
         final j = urutanMenu.indexOf('Waktu Istimewa');
         urutanMenu.insert(j < 0 ? urutanMenu.length : j + 1, 'Kalender');
       }
+      // menu baru "Doa Harian" diletakkan sesudah Kitab
+      if (simpanMenu != null && !simpanMenu.contains('Doa Harian')) {
+        urutanMenu.remove('Doa Harian');
+        final j = urutanMenu.indexOf('Kitab');
+        urutanMenu.insert(j < 0 ? urutanMenu.length : j + 1, 'Doa Harian');
+      }
       // menu baru "Waktu Sholat" diletakkan paling depan
       if (simpanMenu != null && !simpanMenu.contains('Waktu Sholat')) {
         urutanMenu.remove('Waktu Sholat');
@@ -341,6 +347,7 @@ class Menu {
 const List<Menu> kMenu = [
   Menu(Icons.access_time_filled_rounded, 'Waktu Sholat', '#sholat'),
   Menu(Icons.menu_book_rounded, 'Kitab', 'kitab.php'),
+  Menu(Icons.volunteer_activism_rounded, 'Doa Harian', 'doa.php'),
   Menu(Icons.star_rounded, 'Waktu Istimewa', 'hari.php'),
   Menu(Icons.calendar_month_rounded, 'Kalender', 'kalender.php'),
   Menu(Icons.event_note_rounded, 'Jadwal', 'jadwal.php'),
