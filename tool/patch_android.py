@@ -42,6 +42,11 @@ PENERIMA = """
             </intent-filter>
         </receiver>
     </application>"""
+# izin lokasi otomatis mewajibkan GPS -> tablet/HP tanpa GPS jadi tidak didukung Play Store.
+# Dijadikan opsional supaya semua perangkat tetap bisa memasang aplikasi.
+for fitur in ("android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network"):
+    if fitur + '"' not in man:
+        man = re.sub(r"(<manifest[^>]*>)", lambda m, f=fitur: m.group(1) + f'\n    <uses-feature android:name="{f}" android:required="false"/>', man, count=1)
 if "SholatReceiver" not in man:
     man = man.replace("</application>", PENERIMA.lstrip("\n"), 1)
 if "POST_NOTIFICATIONS" not in man:
