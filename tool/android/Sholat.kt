@@ -423,7 +423,7 @@ object Sholat {
                 o.optString("n") + (if (al.isNotEmpty()) " — $al" else "")
             }
             val judul = (if (sisa == 0) "🕌 Hari ini Safari Maulid: " else "🕌 Besok Safari Maulid: ") + daftar.joinToString(", ") { it.optString("n") }
-            tampilIstimewa(ctx, kunci.hashCode and 0x7fffffff, judul, "$tgl\n$tempat")
+            tampilIstimewa(ctx, kunci.hashCode() and 0x7fffffff, judul, "$tgl\n$tempat")
         }
     }
 
