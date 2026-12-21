@@ -40,8 +40,8 @@ import kotlin.math.tan
 
 /**
  * Waktu sholat, adzan & pengingat waktu istimewa yang tetap berjalan walau aplikasi ditutup.
- * Dihitung di HP (tanpa internet) dengan kriteria Kemenag RI: Subuh -20°, Isya -18°, Ashar Syafi'i.
- * Pembulatan disamakan dengan Kalender Safari Maulid (Madiun).
+ * Dihitung di HP (tanpa internet) dengan kriteria Kemenag RI: Subuh -20°, Isya -18°, Ashar Syafi'i,
+ * ihtiyath 2 menit (Terbit -2 menit), dibulatkan ke atas. Imsak = Subuh - 10 menit.
  */
 @Suppress("DEPRECATION")
 object Sholat {
@@ -53,10 +53,10 @@ object Sholat {
     )
     private val ADZAN = setOf("subuh", "dzuhur", "ashar", "maghrib", "isya")
 
-    // koreksi bawaan (menit, sebelum dibulatkan ke atas) agar sama dengan Kalender Safari Maulid
+    // ihtiyath standar Kemenag RI (menit, sebelum dibulatkan ke atas)
     private val KOREKSI = mapOf(
-        "subuh" to -0.5, "terbit" to -1.5, "dhuha" to -0.5, "dzuhur" to 0.5,
-        "ashar" to -0.5, "maghrib" to 0.5, "isya" to -0.5
+        "subuh" to 2.0, "terbit" to -2.0, "dhuha" to 2.0, "dzuhur" to 2.0,
+        "ashar" to 2.0, "maghrib" to 2.0, "isya" to 2.0
     )
 
     // ---------------------------------------------------------------- pengaturan
@@ -67,6 +67,7 @@ object Sholat {
         if (!o.has("adzan")) o.put("adzan", true)
         if (!o.has("suara")) o.put("suara", "adzan")
         if (!o.has("istimewa")) o.put("istimewa", true)
+        if (!o.has("jadwal")) o.put("jadwal", true)
         if (!o.has("jamIstimewa")) o.put("jamIstimewa", 360)
         if (!o.has("auto")) o.put("auto", true)
         val w = o.optJSONObject("w") ?: JSONObject()
@@ -231,7 +232,7 @@ object Sholat {
             am.cancel(pi(ctx, 7001, iS))
         }
         val iI = Intent(ctx, SholatReceiver::class.java).setAction(SholatReceiver.AKSI_ISTIMEWA)
-        if (a.optBoolean("istimewa", true)) {
+        if (a.optBoolean("istimewa", true) || a.optBoolean("jadwal", true)) {
             val jam = a.optInt("jamIstimewa", 360)
             val c = Calendar.getInstance()
             c.set(Calendar.HOUR_OF_DAY, jam / 60); c.set(Calendar.MINUTE, jam % 60)
@@ -384,7 +385,50 @@ object Sholat {
         nm.notify(id, b.build())
     }
 
+    fun simpanJadwal(ctx: Context, json: String) {
+        try { JSONArray(json) } catch (e: Exception) { return }
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("jadwal_list", json).apply()
+    }
+
+    /** Pengingat jadwal Safari Maulid: H-1 ("Besok") dan hari H ("Hari ini"). */
+    fun cekJadwal(ctx: Context) {
+        if (!atur(ctx).optBoolean("jadwal", true) || !bolehNotif(ctx)) return
+        val s = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("jadwal_list", null) ?: return
+        val arr = try { JSONArray(s) } catch (e: Exception) { return }
+        val hari = Calendar.getInstance()
+        hari.set(Calendar.HOUR_OF_DAY, 12); hari.set(Calendar.MINUTE, 0)
+        hari.set(Calendar.SECOND, 0); hari.set(Calendar.MILLISECOND, 0)
+        val namaHari = arrayOf("Ahad", "Senin", "Selasa", "Rabu", "Kamis", "Jum'at", "Sabtu")
+        val bulan = arrayOf("Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember")
+        val perHari = java.util.TreeMap<Int, MutableList<JSONObject>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val t = o.optString("t", "").split("-")
+            if (t.size != 3 || o.optString("n", "").isEmpty()) continue
+            val c = Calendar.getInstance()
+            c.set(t[0].toIntOrNull() ?: continue, (t[1].toIntOrNull() ?: continue) - 1, t[2].toIntOrNull() ?: continue, 12, 0, 0)
+            c.set(Calendar.MILLISECOND, 0)
+            val sisa = Math.round((c.timeInMillis - hari.timeInMillis) / 86400000.0).toInt()
+            if (sisa < 0 || sisa > 1) continue
+            perHari.getOrPut(sisa) { mutableListOf() }.add(o)
+        }
+        for ((sisa, daftar) in perHari) {
+            val kunci = "jadwal" + daftar[0].optString("t")
+            if (!tandai(ctx, kunci)) continue
+            val c = hari.clone() as Calendar
+            c.add(Calendar.DAY_OF_MONTH, sisa)
+            val tgl = "${namaHari[c.get(Calendar.DAY_OF_WEEK) - 1]}, ${c.get(Calendar.DAY_OF_MONTH)} ${bulan[c.get(Calendar.MONTH)]} ${c.get(Calendar.YEAR)}"
+            val tempat = daftar.joinToString(" • ") { o ->
+                val al = o.optString("a", "")
+                o.optString("n") + (if (al.isNotEmpty()) " — $al" else "")
+            }
+            val judul = (if (sisa == 0) "🕌 Hari ini Safari Maulid: " else "🕌 Besok Safari Maulid: ") + daftar.joinToString(", ") { it.optString("n") }
+            tampilIstimewa(ctx, kunci.hashCode and 0x7fffffff, judul, "$tgl\n$tempat")
+        }
+    }
+
     fun cekIstimewa(ctx: Context) {
+        try { cekJadwal(ctx) } catch (e: Exception) { }
         if (!atur(ctx).optBoolean("istimewa", true)) return
         val s = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("istimewa_list", null) ?: return
         val arr = try { JSONArray(s) } catch (e: Exception) { return }

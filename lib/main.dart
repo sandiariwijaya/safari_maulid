@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -16,7 +17,7 @@ import 'sholat.dart';
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
 const String kUa = 'SafariMaulidApp/2.3';
-const String kVersi = '2.3.0';
+const String kVersi = '2.3.1';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -191,7 +192,8 @@ class Atur extends ChangeNotifier {
   double skalaHuruf = 1.0;
   double skalaIkon = 1.0;
   double kecepatanJalan = 1.0;
-  bool jalanKosong = true; // tampilkan tulisan berjalan walau tidak ada jadwal
+  bool jalanKosong = true; // (tidak dipakai lagi: tulisan berjalan otomatis hilang bila tak ada jadwal)
+  bool iklan = true; // iklan kalender saat aplikasi dibuka
   // halaman web
   int webZoom = 100;
   bool webTerjemah = true;
@@ -253,6 +255,7 @@ class Atur extends ChangeNotifier {
       skalaIkon = p.getDouble('skalaIkon') ?? 1.0;
       kecepatanJalan = p.getDouble('kecepatanJalan') ?? 1.0;
       jalanKosong = p.getBool('jalanKosong') ?? true;
+      iklan = p.getBool('iklan') ?? true;
       webZoom = p.getInt('webZoom') ?? 100;
       webTerjemah = p.getBool('webTerjemah') ?? true;
       webHurufArab = p.getInt('webHurufArab') ?? 30;
@@ -283,6 +286,7 @@ class Atur extends ChangeNotifier {
     await p.setDouble('skalaIkon', skalaIkon);
     await p.setDouble('kecepatanJalan', kecepatanJalan);
     await p.setBool('jalanKosong', jalanKosong);
+    await p.setBool('iklan', iklan);
     await p.setInt('webZoom', webZoom);
     await p.setBool('webTerjemah', webTerjemah);
     await p.setInt('webHurufArab', webHurufArab);
@@ -302,6 +306,7 @@ class Atur extends ChangeNotifier {
     skalaIkon = 1.0;
     kecepatanJalan = 1.0;
     jalanKosong = true;
+    iklan = true;
     webZoom = 100;
     webTerjemah = true;
     webHurufArab = 30;
@@ -406,11 +411,12 @@ class _HalamanUtamaState extends State<HalamanUtama> {
     _ambilJadwal();
     SholatApp.i.mulai();
     Future.delayed(const Duration(milliseconds: 1500), () {
-      if (mounted) tampilkanIklan(context);
+      if (mounted && Atur.i.iklan) tampilkanIklan(context);
     });
   }
 
   List<Map<String, dynamic>>? _jadwal; // jadwal hari ini (null = belum dimuat)
+  List<Map<String, dynamic>> _berikut = const []; // jadwal terdekat sesudah hari ini
 
   Future<void> _ambilJadwal() async {
     try {
@@ -423,7 +429,26 @@ class _HalamanUtamaState extends State<HalamanUtama> {
       final j = jsonDecode(body);
       final data = (j is Map && j['data'] is Map) ? j['data'] : j;
       final list = (data is Map ? data['hari_ini'] : null) as List? ?? [];
-      if (mounted) setState(() => _jadwal = list.map((e) => Map<String, dynamic>.from(e as Map)).toList());
+      final semua = [
+        for (final e in (data is Map ? data['semua'] : null) as List? ?? const [])
+          if (e is Map) Map<String, dynamic>.from(e),
+      ];
+      final w = _sekarangWib();
+      final hariIni = '${w.year}-${_dua(w.month)}-${_dua(w.day)}';
+      final akan = [
+        for (final e in semua)
+          if ('${e['tanggal']}'.compareTo(hariIni) >= 0 && e['kosong'] != true && '${e['nama_tempat'] ?? ''}'.trim().isNotEmpty) e,
+      ];
+      // jadwal mendatang disimpan di Android -> pengingat tetap muncul walau aplikasi ditutup
+      simpanJadwalNotif(akan);
+      final lain = [for (final e in akan) if ('${e['tanggal']}' != hariIni) e];
+      final berikut = lain.isEmpty ? <Map<String, dynamic>>[] : [for (final e in lain) if (e['tanggal'] == lain.first['tanggal']) e];
+      if (mounted) {
+        setState(() {
+          _jadwal = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          _berikut = berikut;
+        });
+      }
     } catch (_) {
       if (mounted && _jadwal == null) setState(() => _jadwal = const []);
     }
@@ -432,7 +457,16 @@ class _HalamanUtamaState extends State<HalamanUtama> {
   String _teksJalan() {
     final j = _jadwal;
     if (j == null) return 'Memuat jadwal Safari hari ini …';
-    if (j.isEmpty) return 'Tidak ada jadwal Safari Maulid hari ini — ketuk untuk melihat semua jadwal';
+    if (j.isEmpty && _berikut.isNotEmpty) {
+      final e = _berikut.first;
+      return 'JADWAL SAFARI BERIKUTNYA:  ${e['hari'] ?? ''}, ${e['tgl_pendek'] ?? e['tanggal']}  —  ' +
+          _berikut.map((x) {
+            final alamat = (x['alamat'] ?? '').toString().trim();
+            return '${x['nama_tempat']}${alamat.isNotEmpty ? ' — $alamat' : ''}';
+          }).join('   ✦   ') +
+          '   ·   ketuk untuk melihat jadwal';
+    }
+    if (j.isEmpty) return '';
     return 'JADWAL SAFARI HARI INI:  ' +
         j.map((e) {
           final alamat = (e['alamat'] ?? '').toString().trim();
@@ -581,7 +615,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
                     const SizedBox(width: 3),
                     Text('WIB', style: TextStyle(color: t.aksen, fontWeight: FontWeight.w800, fontSize: 9, letterSpacing: 1)),
                     Container(width: 1, height: 16, margin: const EdgeInsets.symmetric(horizontal: 10), color: t.aksen.withValues(alpha: 0.5)),
-                    Text('${_hari[_wib.weekday - 1]}, ${_wib.day} ${_bulan[_wib.month - 1]} ${_wib.year}',
+                    Text('${_hari[_wib.weekday - 1]} ${pasaranJawa(_wib)}, ${_wib.day} ${_bulan[_wib.month - 1]} ${_wib.year}',
                         style: const TextStyle(color: Color(0xFFF1DCD2), fontWeight: FontWeight.w600, fontSize: 13)),
                   ]),
                 ),
@@ -599,7 +633,8 @@ class _HalamanUtamaState extends State<HalamanUtama> {
         case 'sholat':
           return PitaSholat(tema: t);
         case 'jalan':
-          if (!a.jalanKosong && _jadwal != null && _jadwal!.isEmpty) return null;
+          // otomatis hilang bila tidak ada jadwal Safari hari ini maupun yang akan datang
+          if (_jadwal == null || (_jadwal!.isEmpty && _berikut.isEmpty)) return null;
           return Material(
             color: t.aksen,
             child: InkWell(
@@ -704,7 +739,18 @@ class _HalamanUtamaState extends State<HalamanUtama> {
               ...isi,
               const SizedBox(height: 14),
               const Center(
-                child: Text('Tim Safari Maulid · safarimaulid.web.id', style: TextStyle(color: kMuted, fontSize: 11.5)),
+                child: Text('Tim Safari Maulid 2026', style: TextStyle(color: kInk, fontSize: 12.5, fontWeight: FontWeight.w700)),
+              ),
+              Center(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => bukaLuar(kWeb),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    child: Text('safarimaulid.web.id',
+                        style: TextStyle(color: t.utama, fontSize: 12, fontWeight: FontWeight.w700, decoration: TextDecoration.underline, decorationColor: t.utama)),
+                  ),
+                ),
               ),
               SizedBox(height: 12 + mq.padding.bottom),
             ],
@@ -723,22 +769,35 @@ class _BarisKitab extends StatefulWidget {
   State<_BarisKitab> createState() => _BarisKitabState();
 }
 
-class _BarisKitabState extends State<_BarisKitab> {
+class _BarisKitabState extends State<_BarisKitab> with SingleTickerProviderStateMixin {
   final _gulir = ScrollController();
   bool _kiri = false, _kanan = true;
+  // bergulir sendiri tanpa henti; berhenti sejenak saat disentuh
+  late final Ticker _tik;
+  Duration _akhir = Duration.zero;
+  DateTime _henti = DateTime.now().add(const Duration(milliseconds: 1200));
 
   @override
   void initState() {
     super.initState();
     _gulir.addListener(_cek);
     WidgetsBinding.instance.addPostFrameCallback((_) => _cek());
+    _tik = createTicker((now) {
+      final dt = (_akhir == Duration.zero ? 16 : (now - _akhir).inMilliseconds).clamp(0, 50);
+      _akhir = now;
+      if (!_gulir.hasClients || DateTime.now().isBefore(_henti)) return;
+      if (_gulir.position.isScrollingNotifier.value) return;
+      _gulir.jumpTo(_gulir.offset + dt * 0.03); // ±30 piksel per detik
+    })..start();
   }
+
+  void _tahan([int ms = 4000]) => _henti = DateTime.now().add(Duration(milliseconds: ms));
 
   void _cek() {
     if (!_gulir.hasClients) return;
     final p = _gulir.position;
     final kiri = p.pixels > 2;
-    final kanan = p.pixels < p.maxScrollExtent - 2;
+    const kanan = true; // deretan berputar tanpa ujung
     if (kiri != _kiri || kanan != _kanan) setState(() {
       _kiri = kiri;
       _kanan = kanan;
@@ -747,6 +806,7 @@ class _BarisKitabState extends State<_BarisKitab> {
 
   void _geser(int arah) {
     if (!_gulir.hasClients) return;
+    _tahan();
     final p = _gulir.position;
     final tujuan = (p.pixels + arah * p.viewportDimension * 0.7).clamp(0.0, p.maxScrollExtent);
     _gulir.animateTo(tujuan, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
@@ -754,6 +814,7 @@ class _BarisKitabState extends State<_BarisKitab> {
 
   @override
   void dispose() {
+    _tik.dispose();
     _gulir.dispose();
     super.dispose();
   }
@@ -778,20 +839,25 @@ class _BarisKitabState extends State<_BarisKitab> {
     return SizedBox(
       height: widget.tinggi,
       child: Stack(alignment: Alignment.center, children: [
-        NotificationListener<ScrollMetricsNotification>(
-          onNotification: (_) {
+        NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (n is ScrollStartNotification && n.dragDetails != null) _tahan();
+            if (n is UserScrollNotification) _tahan();
             _cek();
             return false;
           },
-          child: ListView.separated(
+          child: Listener(
+            onPointerDown: (_) => _tahan(),
+            child: ListView.builder(
             controller: _gulir,
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: kKitab.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            padding: const EdgeInsets.only(left: 12),
+            // tanpa itemCount: deretan kitab diulang terus (berputar)
             itemBuilder: (context, i) {
-              final k = kKitab[i];
-              return Material(
+              final k = kKitab[i % kKitab.length];
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Material(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(22),
                 child: InkWell(
@@ -810,8 +876,10 @@ class _BarisKitabState extends State<_BarisKitab> {
                     ]),
                   ),
                 ),
+              ),
               );
             },
+          ),
           ),
         ),
         if (_kiri) Positioned(left: 4, child: _panah(Icons.chevron_left_rounded, () => _geser(-1), t.utama)),
@@ -1092,16 +1160,6 @@ class HalamanPengaturan extends StatelessWidget {
                 ],
               ),
             ),
-            _Kartu(
-              child: SwitchListTile(
-                title: const Text('Tampilkan "Tidak ada jadwal Safari"', style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text('Jika dimatikan, tulisan berjalan hanya muncul saat ada jadwal Safari hari ini'),
-                value: a.jalanKosong,
-                activeTrackColor: t.utama,
-                onChanged: (v) => a.ubah((x) => x.jalanKosong = v),
-              ),
-            ),
-
             // ---------------- menu utama
             const _JudulAtur('Menu utama', 'Atur menu yang tampil, urutan, dan jumlah kolom.'),
             _Kartu(
@@ -1268,6 +1326,62 @@ class HalamanPengaturan extends StatelessWidget {
                     onChanged: (v) => a.ubah((x) => x.webTasbih = v, web: true),
                   ),
                 ]),
+              ),
+            ),
+
+            // ---------------- notifikasi & iklan
+            const _JudulAtur('Notifikasi & iklan', 'Nyalakan atau matikan pengingat dan iklan.'),
+            _Kartu(
+              child: ListenableBuilder(
+                listenable: SholatApp.i,
+                builder: (context, _) {
+                  final s = SholatApp.i;
+                  return Column(children: [
+                    SwitchListTile(
+                      secondary: Icon(Icons.campaign_rounded, color: t.utama),
+                      title: const Text('Notifikasi waktu sholat & adzan', style: TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: const Text('Matikan bila tidak ingin ada adzan / pengingat sholat'),
+                      value: s.adzan,
+                      activeTrackColor: t.utama,
+                      onChanged: (v) async {
+                        if (v) await Permission.notification.request();
+                        s.simpan({'adzan': v});
+                      },
+                    ),
+                    SwitchListTile(
+                      secondary: Icon(Icons.star_rounded, color: t.utama),
+                      title: const Text('Pengingat waktu istimewa', style: TextStyle(fontWeight: FontWeight.w600)),
+                      value: s.istimewa,
+                      activeTrackColor: t.utama,
+                      onChanged: (v) => s.simpan({'istimewa': v}),
+                    ),
+                    SwitchListTile(
+                      secondary: Icon(Icons.event_available_rounded, color: t.utama),
+                      title: const Text('Pengingat jadwal Safari Maulid', style: TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: const Text('H-1 & hari H, walau aplikasi tidak dibuka'),
+                      value: s.jadwal,
+                      activeTrackColor: t.utama,
+                      onChanged: (v) async {
+                        if (v) await Permission.notification.request();
+                        s.simpan({'jadwal': v});
+                      },
+                    ),
+                    SwitchListTile(
+                      secondary: Icon(Icons.campaign_outlined, color: t.utama),
+                      title: const Text('Iklan saat aplikasi dibuka', style: TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: const Text('Info Kalender Safari Maulid'),
+                      value: a.iklan,
+                      activeTrackColor: t.utama,
+                      onChanged: (v) => a.ubah((x) => x.iklan = v),
+                    ),
+                    ListTile(
+                      leading: Icon(Icons.access_time_filled_rounded, color: t.utama),
+                      title: const Text('Pengaturan waktu sholat lainnya', style: TextStyle(fontWeight: FontWeight.w600)),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HalamanSholat())),
+                    ),
+                  ]);
+                },
               ),
             ),
 

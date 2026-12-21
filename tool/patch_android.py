@@ -223,6 +223,11 @@ class MainActivity : FlutterActivity() {{
                             }}
                         }}
                         "tes" -> {{ Sholat.notifSholat(this, call.arguments as? String ?: "dzuhur", null); result.success(null) }}
+                        "simpanJadwal" -> {{
+                            Sholat.simpanJadwal(this, call.arguments as? String ?: "[]")
+                            Sholat.jadwalkan(this)
+                            result.success(null)
+                        }}
                         "simpanIstimewa" -> {{
                             Sholat.simpanIstimewa(this, call.arguments as? String ?: "[]")
                             Sholat.jadwalkan(this)

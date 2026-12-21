@@ -50,6 +50,29 @@ const List<(String, double, double)> kKota = [
 ];
 
 String dua(int n) => n.toString().padLeft(2, '0');
+
+/// Pasaran Jawa (Legi, Pahing, Pon, Wage, Kliwon). 13 Agustus 2026 = Kamis Pahing.
+String pasaranJawa(DateTime t) {
+  const p = ['Legi', 'Pahing', 'Pon', 'Wage', 'Kliwon'];
+  final n = DateTime.utc(t.year, t.month, t.day).difference(DateTime.utc(2026, 8, 13)).inDays;
+  return p[((1 + n) % 5 + 5) % 5];
+}
+
+/// Jadwal Safari mendatang -> disimpan Android untuk pengingat walau aplikasi ditutup.
+Future<void> simpanJadwalNotif(List<Map<String, dynamic>> akan) async {
+  try {
+    final ringkas = [
+      for (final e in akan.take(60))
+        {
+          't': '${e['tanggal']}',
+          'n': '${e['nama_tempat'] ?? ''}'.trim(),
+          'a': '${e['alamat'] ?? ''}'.trim(),
+          'h': '${e['hijriah'] ?? ''}'.trim(),
+        },
+    ];
+    await kSholat.invokeMethod('simpanJadwal', jsonEncode(ringkas));
+  } catch (_) {}
+}
 String jamMenit(int m) => '${dua((m ~/ 60) % 24)}:${dua(m % 60)}';
 
 /// Data & pengaturan waktu sholat (disimpan di Android agar bisa dipakai saat aplikasi ditutup).
@@ -66,6 +89,7 @@ class SholatApp extends ChangeNotifier {
   bool get adzan => atur['adzan'] != false;
   String get suara => (atur['suara'] ?? 'adzan').toString();
   bool get istimewa => atur['istimewa'] != false;
+  bool get jadwal => atur['jadwal'] != false;
   bool get auto => atur['auto'] != false;
   int get jamIstimewa => (atur['jamIstimewa'] as num?)?.toInt() ?? 360;
   String get lokasi => (atur['nama'] ?? 'Kota Madiun').toString();
@@ -632,7 +656,18 @@ class _HalamanSholatState extends State<HalamanSholat> with WidgetsBindingObserv
         title: const Text('Pengingat waktu istimewa', style: TextStyle(fontWeight: FontWeight.w700)),
         subtitle: const Text('Muncul walau aplikasi tidak dibuka'),
       ),
-      if (s.istimewa)
+      const Divider(height: 1),
+      SwitchListTile(
+        value: s.jadwal,
+        onChanged: (v) async {
+          if (v) await Permission.notification.request();
+          s.simpan({'jadwal': v});
+        },
+        secondary: Icon(Icons.event_available_rounded, color: t.utama),
+        title: const Text('Pengingat jadwal Safari Maulid', style: TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: const Text('H-1 & hari H, walau aplikasi tidak dibuka'),
+      ),
+      if (s.istimewa || s.jadwal)
         ListTile(
           leading: const SizedBox(width: 24),
           title: const Text('Jam pengingat'),
@@ -677,7 +712,7 @@ class _HalamanSholatState extends State<HalamanSholat> with WidgetsBindingObserv
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 20),
           child: Text(
-            'Waktu dihitung di HP dengan kriteria Kemenag RI (Subuh 20°, Isya 18°) dan disamakan dengan Kalender Safari Maulid. '
+            'Waktu dihitung di HP dengan standar Kemenag RI (Subuh 20°, Isya 18°, ihtiyath 2 menit). '
             'Usap notifikasi untuk menghentikan suara adzan.',
             textAlign: TextAlign.center,
             style: TextStyle(color: kMuted, fontSize: 11.5),
@@ -760,9 +795,10 @@ class _Iklan extends StatefulWidget {
   State<_Iklan> createState() => _IklanState();
 }
 
-class _IklanState extends State<_Iklan> {
+class _IklanState extends State<_Iklan> with SingleTickerProviderStateMixin {
   Timer? _t;
   int _ke = 0;
+  AnimationController? _waktu; // timer bulat: iklan menutup sendiri
 
   @override
   void initState() {
@@ -772,16 +808,83 @@ class _IklanState extends State<_Iklan> {
         precacheImage(NetworkImage(g), context);
       }
     });
-    _t = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _ke = (_ke + 1) % widget.gambar.length);
-    });
+    if (widget.gambar.length > 1) {
+      _t = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() => _ke = (_ke + 1) % widget.gambar.length);
+      });
+    }
+    final detik = (widget.data['detik'] as num?)?.toInt() ?? 5;
+    if (detik > 0) {
+      _waktu = AnimationController(vsync: this, duration: Duration(seconds: detik))
+        ..addStatusListener((st) {
+          if (st == AnimationStatus.completed && mounted) Navigator.of(context).maybePop();
+        })
+        ..forward();
+    }
   }
 
   @override
   void dispose() {
     _t?.cancel();
+    _waktu?.dispose();
     super.dispose();
   }
+
+  Widget _tombolTutup() {
+    final tombol = Material(
+      color: kMaroon,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () => Navigator.of(context).pop(),
+        child: const SizedBox(width: 34, height: 34, child: Icon(Icons.close_rounded, color: Colors.white, size: 20)),
+      ),
+    );
+    final w = _waktu;
+    return SizedBox(
+      width: 42,
+      height: 42,
+      child: Stack(alignment: Alignment.center, children: [
+        if (w != null)
+          AnimatedBuilder(
+            animation: w,
+            builder: (c, _) => SizedBox(
+              width: 42,
+              height: 42,
+              child: CircularProgressIndicator(
+                value: 1 - w.value,
+                strokeWidth: 3.2,
+                color: const Color(0xFFFFC83A),
+                backgroundColor: const Color(0x33000000),
+              ),
+            ),
+          ),
+        tombol,
+      ]),
+    );
+  }
+
+  Widget _pil(String teks, {required Color bg, required Color fg, double ukuran = 13}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+        child: Text(teks, textAlign: TextAlign.center, style: TextStyle(color: fg, fontWeight: FontWeight.w900, fontSize: ukuran, letterSpacing: 1.6)),
+      );
+
+  Widget _baris(String ikon, InlineSpan isi, bool lebar) => Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 6),
+        padding: EdgeInsets.symmetric(horizontal: 12, vertical: lebar ? 9 : 7),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0x99C9A24A)),
+        ),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Text(ikon, style: TextStyle(fontSize: lebar ? 20 : 17)),
+          const SizedBox(width: 8),
+          Flexible(child: Text.rich(isi, textAlign: TextAlign.center, style: TextStyle(fontSize: lebar ? 16 : 14.5, color: kInk))),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -789,9 +892,8 @@ class _IklanState extends State<_Iklan> {
     final mq = MediaQuery.of(context).size;
     final lebar = mq.width >= 700;
     final baris = [for (final x in (d['judul_baris'] as List? ?? const ['Kalender', 'Safari Maulid 2027', 'sudah tersedia'])) '$x'];
-    const emas = Color(0xFF9A6B12);
 
-    final tinggiGambar = lebar ? math.min(mq.height * .8, 640.0) : math.min(mq.height * .5, 480.0);
+    final tinggiGambar = lebar ? math.min(mq.height * .8, 640.0) : math.min(mq.height * .46, 460.0);
     final gambar = SizedBox(
       width: lebar ? tinggiGambar * 2 / 3 : double.infinity,
       height: tinggiGambar,
@@ -827,27 +929,35 @@ class _IklanState extends State<_Iklan> {
       ]),
     );
 
+    final judul = <Widget>[];
+    for (var n = 0; n < baris.length; n++) {
+      final utama = n == 1 || baris.length == 1;
+      if (utama) {
+        judul.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Text(baris[n], textAlign: TextAlign.center,
+              style: TextStyle(fontFamily: 'serif', fontSize: lebar ? 34 : 25, fontWeight: FontWeight.w700, color: kMaroon, height: 1.15)),
+        ));
+      } else if (n == 0) {
+        judul.add(_pil('📅  ${baris[n].toUpperCase()}', bg: kMaroon, fg: kGold2, ukuran: lebar ? 14 : 12.5));
+      } else {
+        judul.add(_pil('✅  ${baris[n].toUpperCase()}', bg: const Color(0xFFE7F6EC), fg: const Color(0xFF1B7A3D), ukuran: lebar ? 14 : 12.5));
+      }
+    }
+
     final teks = Padding(
-      padding: EdgeInsets.fromLTRB(16, lebar ? 28 : 12, 16, 16),
+      padding: EdgeInsets.fromLTRB(16, lebar ? 22 : 10, 16, 16),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        for (var n = 0; n < baris.length; n++)
-          Text(
-            n == 1 || baris.length == 1 ? baris[n] : baris[n].toUpperCase(),
-            textAlign: TextAlign.center,
-            style: n == 1 || baris.length == 1
-                ? TextStyle(fontFamily: 'serif', fontSize: lebar ? 34 : 25, fontWeight: FontWeight.w700, color: kMaroon, height: 1.15)
-                : TextStyle(fontSize: lebar ? 17 : 14.5, fontWeight: FontWeight.w800, color: emas, letterSpacing: 3, height: 1.3),
-          ),
-        const SizedBox(height: 6),
-        Text.rich(
-          TextSpan(children: [
-            const TextSpan(text: 'Harga '),
-            TextSpan(text: '${d['harga'] ?? ''}', style: TextStyle(color: const Color(0xFFC62828), fontWeight: FontWeight.w900, fontSize: lebar ? 30 : 21)),
-          ]),
-          style: TextStyle(fontSize: lebar ? 17 : 15, color: kInk),
-        ),
-        const SizedBox(height: 2),
-        Text('Hubungi ${d['kontak'] ?? ''}', style: TextStyle(color: kMuted, fontWeight: FontWeight.w700, fontSize: lebar ? 15 : 13.5)),
+        ...judul,
+        const SizedBox(height: 4),
+        _baris('🏷️', TextSpan(children: [
+          const TextSpan(text: 'Harga  '),
+          TextSpan(text: '${d['harga'] ?? ''}', style: TextStyle(color: const Color(0xFFC62828), fontWeight: FontWeight.w900, fontSize: lebar ? 28 : 21)),
+        ]), lebar),
+        _baris('📞', TextSpan(children: [
+          const TextSpan(text: 'Hubungi  '),
+          TextSpan(text: '${d['kontak'] ?? ''}', style: const TextStyle(color: kMaroon, fontWeight: FontWeight.w900)),
+        ]), lebar),
         const SizedBox(height: 12),
         SizedBox(
           width: double.infinity,
@@ -859,7 +969,10 @@ class _IklanState extends State<_Iklan> {
               shape: const StadiumBorder(),
               textStyle: TextStyle(fontWeight: FontWeight.w900, fontSize: lebar ? 18 : 16.5),
             ),
-            onPressed: () => bukaLuar('${d['wa_url'] ?? ''}'),
+            onPressed: () {
+              _waktu?.stop();
+              bukaLuar('${d['wa_url'] ?? ''}');
+            },
             icon: const Icon(Icons.chat_rounded),
             label: Text('${d['tombol'] ?? 'Pembelian klik disini'}'),
           ),
@@ -867,12 +980,33 @@ class _IklanState extends State<_Iklan> {
       ]),
     );
 
+    // tombol tutup + timer bulat di jalur atas sendiri (HP) / di kolom teks (tablet), tidak menutupi gambar
     final isi = lebar
         ? Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: [
             gambar,
-            Flexible(child: SizedBox(width: 380, child: teks)),
+            Flexible(
+              child: SizedBox(
+                width: 380,
+                child: Stack(children: [
+                  teks,
+                  Positioned(top: 6, right: 6, child: _tombolTutup()),
+                ]),
+              ),
+            ),
           ])
-        : Column(mainAxisSize: MainAxisSize.min, children: [gambar, teks]);
+        : Column(mainAxisSize: MainAxisSize.min, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 4, 2),
+              child: Row(children: [
+                const Expanded(
+                  child: Text('INFO KALENDER 2027', style: TextStyle(color: kMaroon, fontWeight: FontWeight.w900, fontSize: 12.5, letterSpacing: 1.4)),
+                ),
+                _tombolTutup(),
+              ]),
+            ),
+            gambar,
+            teks,
+          ]);
 
     return SafeArea(
       child: Center(
@@ -888,22 +1022,7 @@ class _IklanState extends State<_Iklan> {
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: kGold2, width: 2),
               ),
-              child: Stack(children: [
-                SingleChildScrollView(child: isi),
-                Positioned(
-                  top: 6,
-                  right: 6,
-                  child: Material(
-                    color: Colors.black.withValues(alpha: .5),
-                    shape: const CircleBorder(),
-                    child: IconButton(
-                      tooltip: 'Tutup',
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close_rounded, color: Colors.white),
-                    ),
-                  ),
-                ),
-              ]),
+              child: SingleChildScrollView(child: isi),
             ),
           ),
         ),
