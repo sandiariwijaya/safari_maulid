@@ -144,7 +144,7 @@ class SafariMaulidApp extends StatelessWidget {
               titleTextStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white),
             ),
           ),
-          home: const HalamanUtama(),
+          home: const LayarPembuka(),
         );
       },
     );
@@ -2255,6 +2255,77 @@ class _TombolPengaturanState extends State<TombolPengaturan> with SingleTickerPr
                 ),
               ),
             );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Layar pembuka: logo besar (lanjutan dari layar pembuka Android) lalu masuk ke halaman depan.
+class LayarPembuka extends StatefulWidget {
+  const LayarPembuka({super.key});
+  @override
+  State<LayarPembuka> createState() => _LayarPembukaState();
+}
+
+class _LayarPembukaState extends State<LayarPembuka> with SingleTickerProviderStateMixin {
+  late final AnimationController _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300))..forward();
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(const Duration(milliseconds: 1500), () {
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 450),
+        pageBuilder: (_, __, ___) => const HalamanUtama(),
+        transitionsBuilder: (_, anim, __, child) => FadeTransition(opacity: anim, child: child),
+      ));
+    });
+  }
+
+  @override
+  void dispose() {
+    _a.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ukuran = MediaQuery.of(context).size;
+    final besar = math.min(ukuran.width * .78, ukuran.height * .5);
+    return Scaffold(
+      backgroundColor: kMaroon,
+      body: Center(
+        child: AnimatedBuilder(
+          animation: _a,
+          builder: (context, _) {
+            final v = Curves.easeOutBack.transform(_a.value.clamp(0.0, 1.0));
+            final teks = Curves.easeOut.transform(((_a.value - .45) / .55).clamp(0.0, 1.0));
+            return Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: besar * (.55 + .45 * v),
+                height: besar * (.55 + .45 * v),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [BoxShadow(color: kGold2.withValues(alpha: .35 * v), blurRadius: 40, spreadRadius: 6)],
+                ),
+                child: Image.asset('assets/splash_logo.png', fit: BoxFit.contain),
+              ),
+              const SizedBox(height: 18),
+              Opacity(
+                opacity: teks,
+                child: Transform.translate(
+                  offset: Offset(0, 12 * (1 - teks)),
+                  child: const Column(children: [
+                    Text('KARESIDENAN MADIUN', style: TextStyle(color: kGold2, fontWeight: FontWeight.w800, letterSpacing: 3, fontSize: 13)),
+                    SizedBox(height: 4),
+                    Text('Majlis Dzikir, Sholawat & Taklim', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
+                  ]),
+                ),
+              ),
+            ]);
           },
         ),
       ),
