@@ -391,36 +391,58 @@ object Sholat {
         return c
     }
 
+    /** 0..4 = Legi, Pahing, Pon, Wage, Kliwon (13 Agustus 2026 = Pahing) */
+    private fun pasaranKe(c: Calendar): Int {
+        val u = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        u.clear()
+        u.set(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
+        val a = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        a.clear()
+        a.set(2026, Calendar.AUGUST, 13)
+        val n = Math.floorDiv(u.timeInMillis - a.timeInMillis, 86400000L).toInt()
+        return ((1 + n) % 5 + 5) % 5
+    }
+
+    /** hari dalam pekan gaya Dart: 1 = Senin … 7 = Ahad */
+    private fun hariKe(c: Calendar): Int = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7 + 1
+
+    private fun daftarInt(o: JSONObject, k: String): List<Int> {
+        val a = o.optJSONArray(k) ?: return emptyList()
+        val l = ArrayList<Int>()
+        for (i in 0 until a.length()) l.add(a.optInt(i))
+        return l
+    }
+
+    /** Apakah tanggal [d] termasuk jadwal catatan [o] (aturan sama dengan aplikasi). */
+    private fun cocok(o: JSONObject, awal: Calendar, d: Calendar): Boolean {
+        if (d.before(awal)) return false
+        val hr = daftarInt(o, "hr").ifEmpty { listOf(hariKe(awal)) }
+        val akhirBulan = d.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val tgl = d.get(Calendar.DAY_OF_MONTH)
+        return when (o.optString("u", "sekali")) {
+            "harian" -> true
+            "mingguan" -> hariKe(d) in hr
+            "bulanan" -> tgl == minOf(awal.get(Calendar.DAY_OF_MONTH), akhirBulan)
+            "nhari" -> {
+                val ke = daftarInt(o, "ke").ifEmpty { listOf((awal.get(Calendar.DAY_OF_MONTH) - 1) / 7 + 1) }
+                hariKe(d) in hr && (((tgl - 1) / 7 + 1) in ke || (5 in ke && tgl + 7 > akhirBulan))
+            }
+            "pasaran" -> hariKe(d) == hr[0] && pasaranKe(d) == o.optInt("ps", 0)
+            "tahunan" -> d.get(Calendar.MONTH) == awal.get(Calendar.MONTH) && tgl == awal.get(Calendar.DAY_OF_MONTH)
+            else -> d.get(Calendar.YEAR) == awal.get(Calendar.YEAR) && d.get(Calendar.DAY_OF_YEAR) == awal.get(Calendar.DAY_OF_YEAR)
+        }
+    }
+
     /** Kejadian pertama catatan pada atau sesudah tanggal [dari] (jam 00:00). */
     private fun kejadian(o: JSONObject, dari: Calendar): Calendar? {
         val awal = tglDari(o.optString("t", "")) ?: return null
-        if (!awal.before(dari)) return awal
-        val ulang = o.optString("u", "sekali")
-        val c = awal.clone() as Calendar
-        var hasil: Calendar? = null
-        if (ulang == "harian") {
-            hasil = dari.clone() as Calendar
-        } else if (ulang == "mingguan") {
-            val selisih = ((dari.timeInMillis - awal.timeInMillis) / 86400000L).toInt()
-            c.add(Calendar.DAY_OF_MONTH, ((selisih + 6) / 7) * 7)
-            hasil = c
-        } else if (ulang == "bulanan") {
-            val hari = awal.get(Calendar.DAY_OF_MONTH)
-            for (i in 0..14) {
-                val m = dari.clone() as Calendar
-                m.set(Calendar.DAY_OF_MONTH, 1)
-                m.add(Calendar.MONTH, i)
-                m.set(Calendar.DAY_OF_MONTH, minOf(hari, m.getActualMaximum(Calendar.DAY_OF_MONTH)))
-                if (!m.before(dari)) { hasil = m; break }
-            }
-        } else if (ulang == "tahunan") {
-            for (i in 0..2) {
-                val m = awal.clone() as Calendar
-                m.set(Calendar.YEAR, dari.get(Calendar.YEAR) + i)
-                if (!m.before(dari)) { hasil = m; break }
-            }
+        val d = (if (dari.before(awal)) awal else dari).clone() as Calendar
+        val batas = if (o.optString("u", "sekali") == "sekali") 1 else 400
+        for (i in 0 until batas) {
+            if (cocok(o, awal, d)) return d.clone() as Calendar
+            d.add(Calendar.DAY_OF_MONTH, 1)
         }
-        return hasil
+        return null
     }
 
     private fun menitJam(s: String, bawaan: Int): Int {

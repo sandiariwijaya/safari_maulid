@@ -20,7 +20,7 @@ import 'sholat.dart';
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
 const String kUa = 'SafariMaulidApp/2.3';
-const String kVersi = '2.4.0';
+const String kVersi = '2.4.1';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -935,7 +935,6 @@ const List<(String, Color, Color)> kWarnaMenu = [
 /// Menu yang muncul saat kotak menu ditekan lama.
 Future<void> pilihanMenu(BuildContext context, Menu menu) async {
   HapticFeedback.mediumImpact();
-  final pesan = ScaffoldMessenger.of(context);
   final a = Atur.i;
   final t = a.tema;
   final nama = a.menuNama[menu.judul] ?? menu.judul;
@@ -1103,11 +1102,6 @@ Future<void> pilihanMenu(BuildContext context, Menu menu) async {
               onTap: () {
                 Navigator.pop(c);
                 a.ubah((x) => x.menuSembunyi.add(menu.judul));
-                pesan.showSnackBar(SnackBar(
-                  behavior: SnackBarBehavior.floating,
-                  content: Text('Menu "$nama" disembunyikan'),
-                  action: SnackBarAction(label: 'Batal', onPressed: () => a.ubah((x) => x.menuSembunyi.remove(menu.judul))),
-                ));
               },
             ),
             if (a.menuWarna.containsKey(menu.judul) || a.menuNama.containsKey(menu.judul))

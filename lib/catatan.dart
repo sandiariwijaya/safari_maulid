@@ -18,13 +18,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'main.dart';
 import 'sholat.dart';
 
-const List<(String, String)> kUlang = [
-  ('sekali', 'Sekali'),
-  ('harian', 'Setiap hari'),
-  ('mingguan', 'Setiap minggu'),
-  ('bulanan', 'Setiap bulan'),
-  ('tahunan', 'Setiap tahun'),
+const List<(String, String, IconData)> kUlang = [
+  ('sekali', 'Sekali saja', Icons.looks_one_rounded),
+  ('harian', 'Setiap hari', Icons.today_rounded),
+  ('mingguan', 'Setiap minggu (pilih hari)', Icons.view_week_rounded),
+  ('nhari', 'Hari ke-… tiap bulan (mis. Senin ke-1 & ke-3)', Icons.calendar_view_month_rounded),
+  ('bulanan', 'Setiap bulan pada tanggal yang sama', Icons.event_repeat_rounded),
+  ('pasaran', 'Hari + pasaran Jawa (mis. Ahad Legi)', Icons.brightness_5_rounded),
+  ('tahunan', 'Setiap tahun', Icons.cake_rounded),
 ];
+const kPasaran = ['Legi', 'Pahing', 'Pon', 'Wage', 'Kliwon'];
+const kHariPendek = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Ahd'];
+
+/// 0..4 = Legi, Pahing, Pon, Wage, Kliwon (13 Agustus 2026 = Pahing)
+int pasaranKe(DateTime d) {
+  final n = DateTime.utc(d.year, d.month, d.day).difference(DateTime.utc(2026, 8, 13)).inDays;
+  return ((1 + n) % 5 + 5) % 5;
+}
 
 const List<Color> kWarnaCatatan = [
   Color(0xFF7A1515),
@@ -55,6 +65,9 @@ class Catatan {
   String jenis; // 'jadwal' (dengan tanggal & pengingat) atau 'catatan' (catatan biasa, tanpa notifikasi)
   int diubah; // waktu terakhir diubah (ms)
   List<Map<String, dynamic>> rekaman; // rekaman suara: {f: nama file, d: detik, t: waktu rekam ms}
+  List<int> hr; // hari dalam pekan (1=Senin … 7=Ahad) untuk mingguan / nhari / pasaran
+  List<int> ke; // minggu ke- (1..4, 5 = terakhir) untuk nhari
+  int ps; // pasaran 0..4 (Legi..Kliwon)
 
   Catatan({
     required this.id,
@@ -71,7 +84,12 @@ class Catatan {
     this.jenis = 'jadwal',
     this.diubah = 0,
     List<Map<String, dynamic>>? rekaman,
-  }) : rekaman = rekaman ?? [];
+    List<int>? hr,
+    List<int>? ke,
+    this.ps = 0,
+  })  : rekaman = rekaman ?? [],
+        hr = hr ?? [],
+        ke = ke ?? [];
 
   bool get biasa => jenis == 'catatan';
 
@@ -92,6 +110,9 @@ class Catatan {
         'je': jenis,
         'du': diubah,
         'rk': rekaman,
+        'hr': hr,
+        'ke': ke,
+        'ps': ps,
       };
 
   static Catatan dariJson(Map m) {
@@ -117,46 +138,71 @@ class Catatan {
       jenis: m['je'] == 'catatan' ? 'catatan' : 'jadwal',
       diubah: (m['du'] as num?)?.toInt() ?? 0,
       rekaman: [for (final r in (m['rk'] is List ? m['rk'] as List : const [])) if (r is Map) Map<String, dynamic>.from(r)],
+      hr: [for (final x in (m['hr'] is List ? m['hr'] as List : const [])) if (x is num) x.toInt()],
+      ke: [for (final x in (m['ke'] is List ? m['ke'] as List : const [])) if (x is num) x.toInt()],
+      ps: (m['ps'] as num?)?.toInt() ?? 0,
     )..ingat = m['on'] != false || m['je'] == 'catatan';
+  }
+
+  List<int> get _hari => hr.isEmpty ? [tanggal.weekday] : hr;
+
+  /// Apakah tanggal [d] (jam 00:00) termasuk jadwal ini.
+  bool cocok(DateTime d) {
+    if (d.isBefore(tanggal)) return false;
+    switch (ulang) {
+      case 'harian':
+        return true;
+      case 'mingguan':
+        return _hari.contains(d.weekday);
+      case 'bulanan':
+        final akhir = DateTime(d.year, d.month + 1, 0).day;
+        return d.day == (tanggal.day > akhir ? akhir : tanggal.day);
+      case 'nhari':
+        if (!_hari.contains(d.weekday)) return false;
+        final k = ke.isEmpty ? [((tanggal.day - 1) ~/ 7) + 1] : ke;
+        final n = ((d.day - 1) ~/ 7) + 1;
+        final terakhir = d.day + 7 > DateTime(d.year, d.month + 1, 0).day;
+        return k.contains(n) || (k.contains(5) && terakhir);
+      case 'pasaran':
+        return d.weekday == _hari.first && pasaranKe(d) == ps;
+      case 'tahunan':
+        return d.month == tanggal.month && d.day == tanggal.day;
+      default:
+        return d.year == tanggal.year && d.month == tanggal.month && d.day == tanggal.day;
+    }
   }
 
   /// Kejadian berikutnya mulai hari ini (null = sudah lewat & tidak berulang)
   DateTime? berikutnya([DateTime? dari]) {
     final n = dari ?? DateTime.now();
-    final hariIni = DateTime(n.year, n.month, n.day);
-    if (!tanggal.isBefore(hariIni)) return tanggal;
-    switch (ulang) {
-      case 'harian':
-        return hariIni;
-      case 'mingguan':
-        final s = hariIni.difference(tanggal).inDays;
-        return tanggal.add(Duration(days: ((s + 6) ~/ 7) * 7));
-      case 'bulanan':
-        for (var i = 0; i < 15; i++) {
-          final akhir = DateTime(hariIni.year, hariIni.month + i + 1, 0).day;
-          final d = DateTime(hariIni.year, hariIni.month + i, tanggal.day > akhir ? akhir : tanggal.day);
-          if (!d.isBefore(hariIni)) return d;
-        }
-        return null;
-      case 'tahunan':
-        for (var i = 0; i < 3; i++) {
-          final d = DateTime(hariIni.year + i, tanggal.month, tanggal.day);
-          if (!d.isBefore(hariIni)) return d;
-        }
-        return null;
-      default:
-        return null;
+    var d = DateTime(n.year, n.month, n.day);
+    if (d.isBefore(tanggal)) d = tanggal;
+    if (ulang == 'sekali') return cocok(d) ? d : null;
+    for (var i = 0; i < 400; i++) {
+      final x = DateTime(d.year, d.month, d.day + i);
+      if (cocok(x)) return x;
     }
+    return null;
   }
 
   String get teksUlang {
+    String daftarHari(List<int> l) {
+      final h = [...l]..sort();
+      return h.map((x) => _hariNama[x - 1]).join(h.length == 2 ? ' & ' : ', ');
+    }
     switch (ulang) {
       case 'harian':
         return 'Setiap hari';
       case 'mingguan':
-        return 'Setiap ${_hariNama[tanggal.weekday - 1]}';
+        return 'Setiap ${daftarHari(_hari)}';
       case 'bulanan':
         return 'Setiap tanggal ${tanggal.day}';
+      case 'nhari':
+        final k = [...(ke.isEmpty ? [((tanggal.day - 1) ~/ 7) + 1] : ke)]..sort();
+        final kt = k.map((x) => x == 5 ? 'terakhir' : 'ke-$x').join(' & ');
+        return 'Setiap ${daftarHari(_hari)} $kt tiap bulan';
+      case 'pasaran':
+        return 'Setiap ${_hariNama[_hari.first - 1]} ${kPasaran[ps.clamp(0, 4)]} (35 hari sekali)';
       case 'tahunan':
         return 'Setiap ${tanggal.day} ${_bulanNama[tanggal.month - 1]}';
       default:
@@ -298,9 +344,10 @@ class _HalamanCatatanState extends State<HalamanCatatan> with SingleTickerProvid
 
   Widget _kosong(IconData ikon, String judul, String teks, String tombol, VoidCallback f) {
     final t = Atur.i.tema;
-    return Center(
+    return Align(
+      alignment: const Alignment(0, -0.35),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(32),
+        padding: const EdgeInsets.fromLTRB(28, 24, 28, 110),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(ikon, size: 72, color: t.utama.withValues(alpha: .35)),
           const SizedBox(height: 12),
@@ -436,7 +483,10 @@ class _HalamanCatatanState extends State<HalamanCatatan> with SingleTickerProvid
   Widget build(BuildContext context) {
     final t = Atur.i.tema;
     final keCatatan = _tab.index == 1;
-    return Scaffold(
+    final mq = MediaQuery.of(context);
+    return MediaQuery(
+      data: mq.copyWith(textScaler: mq.textScaler.clamp(maxScaleFactor: 1.15)),
+      child: Scaffold(
       appBar: AppBar(
         title: const Text('Catatan'),
         bottom: TabBar(
@@ -464,6 +514,7 @@ class _HalamanCatatanState extends State<HalamanCatatan> with SingleTickerProvid
           if (!CatatanApp.i.dimuat) return const Center(child: CircularProgressIndicator());
           return TabBarView(controller: _tab, children: [_daftarJadwal(), _daftarCatatan()]);
         },
+      ),
       ),
     );
   }
@@ -597,201 +648,348 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
     }
   }
 
+  /// Saat jenis pengulangan diganti: isi pilihan awal dari tanggal mulai.
+  void _gantiUlang(String u) {
+    setState(() {
+      c.ulang = u;
+      if (u == 'mingguan' || u == 'nhari' || u == 'pasaran') c.hr = [c.tanggal.weekday];
+      if (u == 'nhari') c.ke = [((c.tanggal.day - 1) ~/ 7) + 1];
+      if (u == 'pasaran') c.ps = pasaranKe(c.tanggal);
+    });
+  }
+
+  Widget _chip(String label, bool on, VoidCallback f) {
+    final t = Atur.i.tema;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6, bottom: 6),
+      child: Material(
+        color: on ? t.utama : Colors.white,
+        shape: StadiumBorder(side: BorderSide(color: on ? t.utama : const Color(0xFFDCCFB8))),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: f,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Text(label, style: TextStyle(color: on ? Colors.white : kInk, fontWeight: FontWeight.w700, fontSize: 13)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _baris(IconData? ikon, String label, Widget kanan, {VoidCallback? onTap}) {
+    final t = Atur.i.tema;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+        child: Row(children: [
+          if (ikon != null) ...[Icon(ikon, color: t.utama, size: 22), const SizedBox(width: 12)] else const SizedBox(width: 34),
+          Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5))),
+          const SizedBox(width: 8),
+          kanan,
+        ]),
+      ),
+    );
+  }
+
+  Widget _subjudul(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+        child: Text(t, style: const TextStyle(fontWeight: FontWeight.w800, color: kMuted, fontSize: 12.5)),
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = Atur.i.tema;
     final baru = widget.awal == null;
+    final mq = MediaQuery.of(context);
     InputDecoration dek(String l, IconData i) => InputDecoration(
           labelText: l,
           prefixIcon: Icon(i),
           filled: true,
           fillColor: Colors.white,
+          isDense: true,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
         );
     Widget kotak(List<Widget> isi) => Container(
-          margin: const EdgeInsets.only(bottom: 12),
+          margin: const EdgeInsets.only(bottom: 10),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE8DCC6))),
-          child: Column(children: isi),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: isi),
         );
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(c.biasa ? (baru ? 'Catatan baru' : 'Ubah catatan') : (baru ? 'Jadwal baru' : 'Ubah jadwal')),
-        actions: [
-          if (!baru) IconButton(tooltip: 'Hapus', onPressed: _hapus, icon: const Icon(Icons.delete_outline_rounded)),
-        ],
-      ),
-      body: ListView(padding: EdgeInsets.fromLTRB(12, 12, 12, 24 + MediaQuery.of(context).padding.bottom), children: [
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'jadwal', label: Text('Jadwal + pengingat'), icon: Icon(Icons.add_alarm_rounded)),
-            ButtonSegment(value: 'catatan', label: Text('Catatan biasa'), icon: Icon(Icons.sticky_note_2_rounded)),
+    final ulangLabel = kUlang.firstWhere((u) => u.$1 == c.ulang, orElse: () => kUlang.first);
+    final b = c.berikutnya();
+    // huruf HP yang sangat besar dibatasi supaya isian tetap rapi
+    return MediaQuery(
+      data: mq.copyWith(textScaler: mq.textScaler.clamp(maxScaleFactor: 1.15)),
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(c.biasa ? (baru ? 'Catatan baru' : 'Ubah catatan') : (baru ? 'Jadwal baru' : 'Ubah jadwal')),
+          actions: [
+            if (!baru) IconButton(tooltip: 'Hapus', onPressed: _hapus, icon: const Icon(Icons.delete_outline_rounded)),
+            IconButton(tooltip: 'Simpan', onPressed: _simpan, icon: const Icon(Icons.check_rounded)),
           ],
-          selected: {c.jenis},
-          showSelectedIcon: false,
-          onSelectionChanged: (v) => setState(() => c.jenis = v.first),
         ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _judul,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: dek(c.biasa ? 'Judul (mis. Rangkuman pengajian Ahad)' : 'Judul (mis. Yasinan rutin)', Icons.title_rounded),
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _ket,
-          minLines: c.biasa ? 10 : 2,
-          maxLines: c.biasa ? null : 5,
-          keyboardType: TextInputType.multiline,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: dek(c.biasa ? 'Isi catatan' : 'Keterangan / tempat (opsional)', Icons.notes_rounded).copyWith(alignLabelWithHint: true),
-        ),
-        const SizedBox(height: 12),
-        kotak([
-          BagianRekaman(
-            rekaman: c.rekaman,
-            onTambah: (r) => setState(() {
-              c.rekaman.add(r);
-              _rekamBaru.add('${r['f']}');
-            }),
-            onHapus: (r) => setState(() {
-              c.rekaman.remove(r);
-              final f = '${r['f']}';
-              if (_rekamBaru.remove(f)) {
-                hapusFileRekaman(f);
-              } else {
-                _rekamDibuang.add(f);
-              }
-            }),
+        body: ListView(padding: EdgeInsets.fromLTRB(12, 12, 12, 24 + mq.padding.bottom), children: [
+          SegmentedButton<String>(
+            style: SegmentedButton.styleFrom(visualDensity: VisualDensity.compact),
+            segments: const [
+              ButtonSegment(value: 'jadwal', label: Text('Jadwal'), icon: Icon(Icons.add_alarm_rounded)),
+              ButtonSegment(value: 'catatan', label: Text('Catatan biasa'), icon: Icon(Icons.sticky_note_2_rounded)),
+            ],
+            selected: {c.jenis},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => setState(() => c.jenis = v.first),
           ),
-        ]),
-        if (!c.biasa) kotak([
-          ListTile(
-            leading: Icon(Icons.event_rounded, color: t.utama),
-            title: const Text('Tanggal', style: TextStyle(fontWeight: FontWeight.w700)),
-            trailing: Text('${_hariNama[c.tanggal.weekday - 1]}, ${c.tanggal.day} ${_bulanNama[c.tanggal.month - 1]} ${c.tanggal.year}',
-                style: TextStyle(color: t.utama, fontWeight: FontWeight.w800)),
-            onTap: () async {
-              final d = await showDatePicker(
-                context: context,
-                initialDate: c.tanggal,
-                firstDate: DateTime(2020),
-                lastDate: DateTime(2100),
-              );
-              if (d != null) setState(() => c.tanggal = d);
-            },
+          const SizedBox(height: 10),
+          TextField(
+            controller: _judul,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: dek(c.biasa ? 'Judul (mis. Rangkuman pengajian Ahad)' : 'Judul (mis. Yasinan rutin)', Icons.title_rounded),
           ),
-          const Divider(height: 1),
-          ListTile(
-            leading: Icon(Icons.schedule_rounded, color: t.utama),
-            title: const Text('Jam acara', style: TextStyle(fontWeight: FontWeight.w700)),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(c.jam.isEmpty ? 'Tidak diisi' : c.jam, style: TextStyle(color: t.utama, fontWeight: FontWeight.w800)),
-              if (c.jam.isNotEmpty) IconButton(onPressed: () => setState(() => c.jam = ''), icon: const Icon(Icons.close_rounded, size: 18)),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _ket,
+            minLines: c.biasa ? 8 : 2,
+            maxLines: c.biasa ? null : 5,
+            keyboardType: TextInputType.multiline,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: dek(c.biasa ? 'Isi catatan' : 'Keterangan / tempat (opsional)', Icons.notes_rounded).copyWith(alignLabelWithHint: true),
+          ),
+          const SizedBox(height: 10),
+          if (!c.biasa) ...[
+            // ---------------- waktu & pengulangan
+            kotak([
+              _baris(
+                Icons.event_rounded,
+                c.ulang == 'sekali' ? 'Tanggal' : 'Mulai tanggal',
+                Text('${_hariNama[c.tanggal.weekday - 1]}, ${c.tanggal.day} ${_bulanNama[c.tanggal.month - 1]} ${c.tanggal.year}',
+                    style: TextStyle(color: t.utama, fontWeight: FontWeight.w800)),
+                onTap: () async {
+                  final d = await showDatePicker(context: context, initialDate: c.tanggal, firstDate: DateTime(2020), lastDate: DateTime(2100));
+                  if (d != null) setState(() => c.tanggal = d);
+                },
+              ),
+              const Divider(height: 1),
+              _baris(
+                Icons.schedule_rounded,
+                'Jam acara',
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(c.jam.isEmpty ? 'Tidak diisi' : c.jam, style: TextStyle(color: t.utama, fontWeight: FontWeight.w800)),
+                  if (c.jam.isNotEmpty)
+                    InkWell(onTap: () => setState(() => c.jam = ''), child: const Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.close_rounded, size: 18))),
+                ]),
+                onTap: () async {
+                  final j = await _pilihJam(c.jam);
+                  if (j != null) setState(() => c.jam = j);
+                },
+              ),
+              const Divider(height: 1),
+              _baris(
+                Icons.repeat_rounded,
+                'Diulang',
+                Flexible(
+                  child: Text(ulangLabel.$2.split(' (').first,
+                      textAlign: TextAlign.right, maxLines: 2, style: TextStyle(color: t.utama, fontWeight: FontWeight.w800)),
+                ),
+                onTap: () async {
+                  final u = await showModalBottomSheet<String>(
+                    context: context,
+                    showDragHandle: true,
+                    backgroundColor: kCream,
+                    builder: (d) => SafeArea(
+                      child: ListView(shrinkWrap: true, children: [
+                        for (final x in kUlang)
+                          ListTile(
+                            leading: Icon(x.$3, color: t.utama),
+                            title: Text(x.$2, style: TextStyle(fontWeight: x.$1 == c.ulang ? FontWeight.w800 : FontWeight.w500)),
+                            trailing: x.$1 == c.ulang ? Icon(Icons.check_rounded, color: t.utama) : null,
+                            onTap: () => Navigator.pop(d, x.$1),
+                          ),
+                      ]),
+                    ),
+                  );
+                  if (u != null) _gantiUlang(u);
+                },
+              ),
+              // pilihan tambahan sesuai jenis pengulangan
+              if (c.ulang == 'mingguan' || c.ulang == 'nhari') ...[
+                _subjudul(c.ulang == 'mingguan' ? 'Hari (boleh lebih dari satu)' : 'Hari'),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 8, 4),
+                  child: Wrap(children: [
+                    for (var h = 1; h <= 7; h++)
+                      _chip(kHariPendek[h - 1], c.hr.contains(h), () => setState(() {
+                            if (c.hr.contains(h)) {
+                              if (c.hr.length > 1) c.hr.remove(h);
+                            } else {
+                              c.hr.add(h);
+                            }
+                          })),
+                  ]),
+                ),
+              ],
+              if (c.ulang == 'nhari') ...[
+                _subjudul('Minggu ke- (boleh lebih dari satu)'),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 8, 4),
+                  child: Wrap(children: [
+                    for (final k in const [1, 2, 3, 4, 5])
+                      _chip(k == 5 ? 'Terakhir' : 'Ke-$k', c.ke.contains(k), () => setState(() {
+                            if (c.ke.contains(k)) {
+                              if (c.ke.length > 1) c.ke.remove(k);
+                            } else {
+                              c.ke.add(k);
+                            }
+                          })),
+                  ]),
+                ),
+              ],
+              if (c.ulang == 'pasaran') ...[
+                _subjudul('Hari'),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 8, 4),
+                  child: Wrap(children: [
+                    for (var h = 1; h <= 7; h++) _chip(kHariPendek[h - 1], c.hr.isNotEmpty && c.hr.first == h, () => setState(() => c.hr = [h])),
+                  ]),
+                ),
+                _subjudul('Pasaran'),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 8, 4),
+                  child: Wrap(children: [
+                    for (var p = 0; p < 5; p++) _chip(kPasaran[p], c.ps == p, () => setState(() => c.ps = p)),
+                  ]),
+                ),
+              ],
+              Container(
+                margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(color: t.utama.withValues(alpha: .07), borderRadius: BorderRadius.circular(12)),
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: c.teksUlang, style: TextStyle(color: t.utama, fontWeight: FontWeight.w800)),
+                    TextSpan(
+                      text: b == null
+                          ? '\nTanggal sudah lewat'
+                          : '\nBerikutnya: ${_hariNama[b.weekday - 1]} ${kPasaran[pasaranKe(b)]}, ${b.day} ${_bulanNama[b.month - 1]} ${b.year}',
+                      style: const TextStyle(color: kInk, fontSize: 12.5),
+                    ),
+                  ]),
+                ),
+              ),
             ]),
-            onTap: () async {
-              final j = await _pilihJam(c.jam);
-              if (j != null) setState(() => c.jam = j);
-            },
-          ),
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Diulang', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final u in kUlang)
-                  ChoiceChip(
-                    label: Text(u.$2),
-                    selected: c.ulang == u.$1,
-                    selectedColor: t.utama,
-                    labelStyle: TextStyle(color: c.ulang == u.$1 ? Colors.white : kInk, fontWeight: FontWeight.w700),
-                    showCheckmark: false,
-                    onSelected: (_) => setState(() => c.ulang = u.$1),
+            // ---------------- pengingat
+            kotak([
+              SwitchListTile(
+                value: c.ingat,
+                onChanged: (v) => setState(() => c.ingat = v),
+                secondary: Icon(Icons.notifications_active_rounded, color: t.utama),
+                title: const Text('Pengingat', style: TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: const Text('Muncul walau aplikasi ditutup', style: TextStyle(fontSize: 12.5)),
+              ),
+              if (c.ingat) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 8, 4),
+                  child: Row(children: [
+                    const SizedBox(width: 34),
+                    const Expanded(child: Text('Ingatkan', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5))),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: c.h > 0 ? () => setState(() => c.h--) : null,
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                    Container(
+                      constraints: const BoxConstraints(minWidth: 64),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(color: t.utama.withValues(alpha: .08), borderRadius: BorderRadius.circular(10)),
+                      child: Text(c.h == 0 ? 'Hari H' : 'H-${c.h}', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: t.utama)),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: c.h < 60 ? () => setState(() => c.h++) : null,
+                      icon: const Icon(Icons.add_circle_outline),
+                    ),
+                  ]),
+                ),
+                _baris(null, 'Jam pengingat', Text(c.jamIngat, style: TextStyle(color: t.utama, fontWeight: FontWeight.w800, fontSize: 15)), onTap: () async {
+                  final j = await _pilihJam(c.jamIngat);
+                  if (j != null) setState(() => c.jamIngat = j);
+                }),
+                if (c.h > 0)
+                  InkWell(
+                    onTap: () => setState(() => c.hariH = !c.hariH),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(36, 0, 10, 8),
+                      child: Row(children: [
+                        Checkbox(value: c.hariH, visualDensity: VisualDensity.compact, onChanged: (v) => setState(() => c.hariH = v ?? false)),
+                        const Expanded(child: Text('Ingatkan lagi di hari H', style: TextStyle(fontSize: 14))),
+                      ]),
+                    ),
                   ),
-              ]),
-              if (c.ulang != 'sekali') ...[
-                const SizedBox(height: 6),
-                Text('→ ${c.teksUlang}', style: TextStyle(color: t.utama, fontWeight: FontWeight.w700, fontSize: 12.5)),
               ],
             ]),
-          ),
-        ]),
-        if (!c.biasa) kotak([
-          SwitchListTile(
-            value: c.ingat,
-            onChanged: (v) => setState(() => c.ingat = v),
-            secondary: Icon(Icons.notifications_active_rounded, color: t.utama),
-            title: const Text('Pengingat', style: TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: const Text('Muncul walau aplikasi ditutup'),
-          ),
-          if (c.ingat) ...[
-            const Divider(height: 1),
-            ListTile(
-              leading: const SizedBox(width: 24),
-              title: const Text('Ingatkan', style: TextStyle(fontWeight: FontWeight.w600)),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(onPressed: c.h > 0 ? () => setState(() => c.h--) : null, icon: const Icon(Icons.remove_circle_outline)),
-                SizedBox(
-                  width: 74,
-                  child: Text(c.h == 0 ? 'Hari H' : 'H-${c.h}', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: t.utama)),
+          ],
+          // ---------------- rekaman suara
+          kotak([
+            BagianRekaman(
+              rekaman: c.rekaman,
+              onTambah: (r) => setState(() {
+                c.rekaman.add(r);
+                _rekamBaru.add('${r['f']}');
+              }),
+              onHapus: (r) => setState(() {
+                c.rekaman.remove(r);
+                final f = '${r['f']}';
+                if (_rekamBaru.remove(f)) {
+                  hapusFileRekaman(f);
+                } else {
+                  _rekamDibuang.add(f);
+                }
+              }),
+            ),
+          ]),
+          // ---------------- warna
+          kotak([
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+              child: Row(children: [
+                Icon(Icons.palette_rounded, color: t.utama, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(children: [
+                      for (var i = 0; i < kWarnaCatatan.length; i++)
+                        GestureDetector(
+                          onTap: () => setState(() => c.warna = i),
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 8),
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: kWarnaCatatan[i],
+                              shape: BoxShape.circle,
+                              border: Border.all(color: c.warna == i ? kInk : Colors.white, width: 3),
+                            ),
+                            child: c.warna == i ? const Icon(Icons.check_rounded, color: Colors.white, size: 14) : null,
+                          ),
+                        ),
+                    ]),
+                  ),
                 ),
-                IconButton(onPressed: c.h < 60 ? () => setState(() => c.h++) : null, icon: const Icon(Icons.add_circle_outline)),
               ]),
             ),
-            ListTile(
-              leading: const SizedBox(width: 24),
-              title: const Text('Jam pengingat', style: TextStyle(fontWeight: FontWeight.w600)),
-              trailing: Text(c.jamIngat, style: TextStyle(color: t.utama, fontWeight: FontWeight.w800, fontSize: 16)),
-              onTap: () async {
-                final j = await _pilihJam(c.jamIngat);
-                if (j != null) setState(() => c.jamIngat = j);
-              },
-            ),
-            if (c.h > 0)
-              CheckboxListTile(
-                value: c.hariH,
-                onChanged: (v) => setState(() => c.hariH = v ?? false),
-                controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('Ingatkan lagi di hari H'),
-              ),
-          ],
-        ]),
-        kotak([
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            child: Row(children: [
-              const Text('Warna', style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (var i = 0; i < kWarnaCatatan.length; i++)
-                    GestureDetector(
-                      onTap: () => setState(() => c.warna = i),
-                      child: Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          color: kWarnaCatatan[i],
-                          shape: BoxShape.circle,
-                          border: Border.all(color: c.warna == i ? kInk : Colors.white, width: 3),
-                        ),
-                        child: c.warna == i ? const Icon(Icons.check_rounded, color: Colors.white, size: 16) : null,
-                      ),
-                    ),
-                ]),
-              ),
-            ]),
+          ]),
+          const SizedBox(height: 4),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: t.utama, padding: const EdgeInsets.symmetric(vertical: 14), shape: const StadiumBorder()),
+            onPressed: _simpan,
+            icon: const Icon(Icons.check_rounded),
+            label: const Text('Simpan', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
           ),
         ]),
-        const SizedBox(height: 6),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: t.utama, padding: const EdgeInsets.symmetric(vertical: 14), shape: const StadiumBorder()),
-          onPressed: _simpan,
-          icon: const Icon(Icons.check_rounded),
-          label: const Text('Simpan', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-        ),
-      ]),
+      ),
     );
   }
 }
