@@ -825,23 +825,55 @@ class _Peringatan extends StatelessWidget {
 // ---------------------------------------------------------------------
 bool _iklanSudah = false;
 
+bool _benar(dynamic v) => v == true || v == 1 || v == '1' || v == 'true';
+
+/// Ambil data iklan dari web (maks. 8 detik). Hasilnya disimpan agar iklan tetap
+/// bisa tampil saat internet lambat/terputus.
+Future<Map<String, dynamic>?> _dataIklan() async {
+  final p = await SharedPreferences.getInstance();
+  Map<String, dynamic>? simpan;
+  try {
+    final c = p.getString('cache_iklan');
+    if (c != null) simpan = Map<String, dynamic>.from(jsonDecode(c) as Map);
+  } catch (_) {}
+  try {
+    final hc = HttpClient()..connectionTimeout = const Duration(seconds: 6);
+    hc.userAgent = kUa;
+    final req = await hc.getUrl(Uri.parse('${kWeb}api.php?r=iklan&t=${DateTime.now().millisecondsSinceEpoch ~/ 60000}'));
+    final res = await req.close().timeout(const Duration(seconds: 8));
+    final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
+    hc.close(force: true);
+    final j = jsonDecode(body);
+    if (j is Map && j['data'] is Map) {
+      final d = Map<String, dynamic>.from(j['data'] as Map);
+      await p.setString('cache_iklan', jsonEncode(d));
+      return d;
+    }
+  } catch (_) {}
+  return simpan;
+}
+
 Future<void> tampilkanIklan(BuildContext context) async {
   if (_iklanSudah) return;
   _iklanSudah = true;
   try {
-    final hc = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-    hc.userAgent = kUa;
-    final req = await hc.getUrl(Uri.parse('${kWeb}api.php?r=iklan'));
-    final res = await req.close().timeout(const Duration(seconds: 15));
-    final body = await res.transform(utf8.decoder).join();
-    hc.close();
-    final j = jsonDecode(body);
-    final d = (j is Map && j['data'] is Map) ? Map<String, dynamic>.from(j['data'] as Map) : null;
-    if (d == null || d['aktif'] != true) return;
-    final gambar = [for (final g in (d['gambar'] as List? ?? const [])) '$g'];
+    final d = await _dataIklan();
+    if (d == null || !_benar(d['aktif'])) return;
+    final gambar = [
+      for (final g in (d['gambar'] as List? ?? const []))
+        if ('$g'.isNotEmpty) '$g'.startsWith('http://') && !'$g'.contains('localhost') ? '$g'.replaceFirst('http://', 'https://') : '$g'
+    ];
     if (gambar.isEmpty || !context.mounted) return;
-    // muat gambar pertama dulu agar iklan tidak tampil kosong
-    await precacheImage(NetworkImage(gambar.first), context).timeout(const Duration(seconds: 12), onTimeout: () {});
+    // muat gambar pertama dulu agar iklan tidak tampil kosong (maks. 6 detik)
+    try {
+      await precacheImage(NetworkImage(gambar.first), context).timeout(const Duration(seconds: 6));
+    } catch (_) {}
+    // tunggu sampai halaman depan benar-benar tampil (mis. selesai dialog izin / animasi)
+    for (var i = 0; i < 40; i++) {
+      if (!context.mounted) return;
+      if (ModalRoute.of(context)?.isCurrent == true) break;
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
     if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
     showGeneralDialog(
       context: context,
