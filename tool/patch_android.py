@@ -27,12 +27,15 @@ IZIN_SHOLAT = [
     "android.permission.SCHEDULE_EXACT_ALARM",
     "android.permission.VIBRATE",
     "android.permission.WAKE_LOCK",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
 ]
 for izin in IZIN_SHOLAT:
     if izin not in man:
         man = re.sub(r"(<manifest[^>]*>)", lambda m, z=izin: m.group(1) + f'\n    <uses-permission android:name="{z}"/>', man, count=1)
 PENERIMA = """
         <receiver android:name=".SholatReceiver" android:exported="false"/>
+        <service android:name=".AdzanService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <receiver android:name=".SholatBootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
@@ -47,6 +50,8 @@ PENERIMA = """
 for fitur in ("android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network"):
     if fitur + '"' not in man:
         man = re.sub(r"(<manifest[^>]*>)", lambda m, f=fitur: m.group(1) + f'\n    <uses-feature android:name="{f}" android:required="false"/>', man, count=1)
+if "SholatReceiver" in man and "AdzanService" not in man:
+    man = man.replace('<receiver android:name=".SholatReceiver" android:exported="false"/>', '<receiver android:name=".SholatReceiver" android:exported="false"/>\n        <service android:name=".AdzanService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>', 1)
 if "SholatReceiver" not in man:
     man = man.replace("</application>", PENERIMA.lstrip("\n"), 1)
 if "POST_NOTIFICATIONS" not in man:
@@ -223,6 +228,15 @@ class MainActivity : FlutterActivity() {{
                             }}
                         }}
                         "tes" -> {{ Sholat.notifSholat(this, call.arguments as? String ?: "dzuhur", null); result.success(null) }}
+                        "simpanCatatan" -> {{
+                            Sholat.simpanCatatan(this, call.arguments as? String ?: "[]")
+                            Sholat.jadwalkan(this)
+                            result.success(null)
+                        }}
+                        "hentikanAdzan" -> {{
+                            startService(Intent(this, AdzanService::class.java).setAction("STOP"))
+                            result.success(null)
+                        }}
                         "simpanJadwal" -> {{
                             Sholat.simpanJadwal(this, call.arguments as? String ?: "[]")
                             Sholat.jadwalkan(this)

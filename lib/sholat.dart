@@ -89,6 +89,21 @@ class SholatApp extends ChangeNotifier {
   bool get adzan => atur['adzan'] != false;
   String get suara => (atur['suara'] ?? 'adzan').toString();
   bool get istimewa => atur['istimewa'] != false;
+  bool get tembus => atur['tembus'] != false; // adzan tetap bunyi saat HP senyap
+  /// adzan / notif / diam untuk satu waktu sholat
+  String suaraWaktu(String w) {
+    final sw = atur['sw'];
+    final v = sw is Map ? '${sw[w] ?? ''}' : '';
+    return (v == 'adzan' || v == 'notif' || v == 'diam') ? v : suara;
+  }
+
+  void ubahSuaraWaktu(String w, String v) {
+    final m = Map<String, dynamic>.from(atur['sw'] is Map ? atur['sw'] as Map : const {});
+    m[w] = v;
+    final ww = Map<String, dynamic>.from(atur['w'] is Map ? atur['w'] as Map : const {});
+    ww[w] = true;
+    simpan({'sw': m, 'w': ww, if (!adzan) 'adzan': true});
+  }
   bool get jadwal => atur['jadwal'] != false;
   bool get auto => atur['auto'] != false;
   int get jamIstimewa => (atur['jamIstimewa'] as num?)?.toInt() ?? 360;
@@ -558,7 +573,48 @@ class _HalamanSholatState extends State<HalamanSholat> with WidgetsBindingObserv
                 Text(m == null ? '--:--' : jamMenit(m),
                     style: TextStyle(fontWeight: FontWeight.w900, fontSize: 19, color: berikut ? Colors.white : kInk, fontFeatures: const [FontFeature.tabularFigures()])),
                 const SizedBox(width: 4),
-                if (bisaNotif)
+                if (kWaktuAdzan.contains(w.$1))
+                  PopupMenuButton<String>(
+                    tooltip: 'Suara ${w.$2}',
+                    onSelected: (v) {
+                      if (v == 'mati') {
+                        s.ubahWaktu(w.$1, false);
+                      } else {
+                        s.ubahSuaraWaktu(w.$1, v);
+                      }
+                    },
+                    itemBuilder: (c) => [
+                      for (final o in const [
+                        ('adzan', 'Adzan', Icons.volume_up_rounded),
+                        ('notif', 'Nada notifikasi', Icons.notifications_active_rounded),
+                        ('diam', 'Senyap (getar)', Icons.vibration_rounded),
+                        ('mati', 'Matikan', Icons.notifications_off_outlined),
+                      ])
+                        PopupMenuItem(
+                          value: o.$1,
+                          child: Row(children: [
+                            Icon(o.$3, color: t.utama, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(child: Text(o.$2)),
+                            if ((o.$1 == 'mati' && !on) || (on && o.$1 == s.suaraWaktu(w.$1))) Icon(Icons.check_rounded, color: t.utama, size: 18),
+                          ]),
+                        ),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Icon(
+                        !on
+                            ? Icons.notifications_off_outlined
+                            : switch (s.suaraWaktu(w.$1)) {
+                                'adzan' => Icons.volume_up_rounded,
+                                'diam' => Icons.vibration_rounded,
+                                _ => Icons.notifications_active_rounded,
+                              },
+                        color: berikut ? t.aksen : (on ? t.utama : kMuted),
+                      ),
+                    ),
+                  )
+                else if (bisaNotif)
                   IconButton(
                     tooltip: on ? 'Matikan pengingat ${w.$2}' : 'Nyalakan pengingat ${w.$2}',
                     onPressed: () {
@@ -609,6 +665,8 @@ class _HalamanSholatState extends State<HalamanSholat> with WidgetsBindingObserv
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
           child: SegmentedButton<String>(
+            // memilih di sini = menerapkan ke semua waktu sholat
+
             segments: const [
               ButtonSegment(value: 'adzan', label: Text('Adzan'), icon: Icon(Icons.volume_up_rounded)),
               ButtonSegment(value: 'notif', label: Text('Nada'), icon: Icon(Icons.notifications_rounded)),
@@ -616,8 +674,21 @@ class _HalamanSholatState extends State<HalamanSholat> with WidgetsBindingObserv
             ],
             selected: {s.suara},
             showSelectedIcon: false,
-            onSelectionChanged: (v) => s.simpan({'suara': v.first}),
+            onSelectionChanged: (v) => s.simpan({'suara': v.first, 'sw': <String, dynamic>{}}),
           ),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 6),
+          child: Text('Pilihan di atas berlaku untuk semua waktu. Untuk mengatur per waktu, ketuk ikon di samping jam (Subuh, Dzuhur, Ashar, Maghrib, Isya).',
+              style: TextStyle(color: kMuted, fontSize: 11.5)),
+        ),
+        SwitchListTile(
+          dense: true,
+          value: s.tembus,
+          onChanged: (v) => s.simpan({'tembus': v}),
+          secondary: Icon(Icons.notifications_paused_rounded, color: t.utama),
+          title: const Text('Adzan tetap berbunyi saat HP senyap', style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: const Text('Memakai volume alarm HP'),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

@@ -219,6 +219,7 @@ object Sholat {
     }
 
     fun jadwalkan(ctx: Context) {
+        try { jadwalkanCatatan(ctx) } catch (e: Exception) { }
         val a = atur(ctx)
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val iS = Intent(ctx, SholatReceiver::class.java).setAction(SholatReceiver.AKSI_SHOLAT)
@@ -304,10 +305,30 @@ object Sholat {
         return true
     }
 
-    fun notifSholat(ctx: Context, waktu: String, menit: Int?) {
+    /** Suara untuk satu waktu: adzan / notif / diam (bisa dipilih per waktu sholat). */
+    fun suaraUntuk(a: JSONObject, waktu: String): String {
+        val global = a.optString("suara", "adzan")
+        if (waktu !in ADZAN) return if (global == "diam") "diam" else "notif"
+        val sw = a.optJSONObject("sw") ?: return global
+        val s = sw.optString(waktu, "")
+        return if (s == "adzan" || s == "notif" || s == "diam") s else global
+    }
+
+    fun notifSholat(ctx: Context, waktu: String, menit: Int?, tes: Boolean = false) {
         if (!bolehNotif(ctx)) return
         val a = atur(ctx)
-        val suara = a.optString("suara", "adzan")
+        val suara = suaraUntuk(a, waktu)
+        // adzan lewat jalur ALARM agar tetap berbunyi walau HP mode senyap / getar
+        if (suara == "adzan" && waktu in ADZAN && a.optBoolean("tembus", true)) {
+            try {
+                val i = Intent(ctx, AdzanService::class.java)
+                    .putExtra("waktu", waktu).putExtra("menit", menit ?: -1)
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+                return
+            } catch (e: Exception) {
+                // tidak diizinkan sistem -> pakai notifikasi biasa
+            }
+        }
         val id = kanal(ctx, waktu, suara)
         val nama = NAMA[waktu] ?: waktu
         val jam = if (menit != null) String.format(Locale.US, "%02d:%02d", menit / 60, menit % 60) else ""
@@ -343,6 +364,128 @@ object Sholat {
         }
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(nid, b.build())
+    }
+
+    fun judulSholat(waktu: String, menit: Int?): String {
+        val jam = if (menit != null && menit >= 0) String.format(Locale.US, "%02d:%02d", menit / 60, menit % 60) else ""
+        return "Waktunya sholat ${NAMA[waktu] ?: waktu} $jam".trim()
+    }
+
+    fun uriAdzan(ctx: Context, waktu: String): Uri =
+        suaraUri(ctx, if (waktu == "subuh" && rawAda(ctx, "adzan_subuh")) "adzan_subuh" else "adzan")
+
+    fun bukaAppPI(ctx: Context, kode: Int): PendingIntent = bukaApp(ctx, kode)
+
+    // ---------------------------------------------------------------- catatan / jadwal rutin
+    fun simpanCatatan(ctx: Context, json: String) {
+        try { JSONArray(json) } catch (e: Exception) { return }
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString("catatan_list", json).apply()
+    }
+
+    private fun tglDari(s: String): Calendar? {
+        val t = s.split("-")
+        if (t.size != 3) return null
+        val c = Calendar.getInstance()
+        c.set(t[0].toIntOrNull() ?: return null, (t[1].toIntOrNull() ?: return null) - 1, t[2].toIntOrNull() ?: return null, 0, 0, 0)
+        c.set(Calendar.MILLISECOND, 0)
+        return c
+    }
+
+    /** Kejadian pertama catatan pada atau sesudah tanggal [dari] (jam 00:00). */
+    private fun kejadian(o: JSONObject, dari: Calendar): Calendar? {
+        val awal = tglDari(o.optString("t", "")) ?: return null
+        if (!awal.before(dari)) return awal
+        val ulang = o.optString("u", "sekali")
+        val c = awal.clone() as Calendar
+        var hasil: Calendar? = null
+        if (ulang == "harian") {
+            hasil = dari.clone() as Calendar
+        } else if (ulang == "mingguan") {
+            val selisih = ((dari.timeInMillis - awal.timeInMillis) / 86400000L).toInt()
+            c.add(Calendar.DAY_OF_MONTH, ((selisih + 6) / 7) * 7)
+            hasil = c
+        } else if (ulang == "bulanan") {
+            val hari = awal.get(Calendar.DAY_OF_MONTH)
+            for (i in 0..14) {
+                val m = dari.clone() as Calendar
+                m.set(Calendar.DAY_OF_MONTH, 1)
+                m.add(Calendar.MONTH, i)
+                m.set(Calendar.DAY_OF_MONTH, minOf(hari, m.getActualMaximum(Calendar.DAY_OF_MONTH)))
+                if (!m.before(dari)) { hasil = m; break }
+            }
+        } else if (ulang == "tahunan") {
+            for (i in 0..2) {
+                val m = awal.clone() as Calendar
+                m.set(Calendar.YEAR, dari.get(Calendar.YEAR) + i)
+                if (!m.before(dari)) { hasil = m; break }
+            }
+        }
+        return hasil
+    }
+
+    private fun menitJam(s: String, bawaan: Int): Int {
+        val t = s.split(":")
+        if (t.size != 2) return bawaan
+        return (t[0].toIntOrNull() ?: return bawaan) * 60 + (t[1].toIntOrNull() ?: return bawaan)
+    }
+
+    /** Semua waktu pengingat catatan dalam rentang hari ini .. +400 hari: (epoch, catatan, kejadian, sisaHari) */
+    private fun pengingatCatatan(ctx: Context, dariMs: Long, batas: Int): List<Triple<Long, JSONObject, Pair<Calendar, Int>>> {
+        val hasil = ArrayList<Triple<Long, JSONObject, Pair<Calendar, Int>>>()
+        val s = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString("catatan_list", null) ?: return hasil
+        val arr = try { JSONArray(s) } catch (e: Exception) { return hasil }
+        val hariIni = Calendar.getInstance()
+        hariIni.set(Calendar.HOUR_OF_DAY, 0); hariIni.set(Calendar.MINUTE, 0)
+        hariIni.set(Calendar.SECOND, 0); hariIni.set(Calendar.MILLISECOND, 0)
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (!o.optBoolean("on", true)) continue
+            val h = o.optInt("h", 0).coerceIn(0, 60)
+            val jn = menitJam(o.optString("jn", ""), 7 * 60)
+            val daftarH = if (o.optBoolean("hh", false) && h > 0) listOf(h, 0) else listOf(h)
+            var dari = hariIni.clone() as Calendar
+            for (putaran in 0 until batas) {
+                val k = kejadian(o, dari) ?: break
+                for (hh in daftarH) {
+                    val n = k.clone() as Calendar
+                    n.add(Calendar.DAY_OF_MONTH, -hh)
+                    n.add(Calendar.MINUTE, jn)
+                    if (n.timeInMillis > dariMs) hasil.add(Triple(n.timeInMillis, o, Pair(k, hh)))
+                }
+                if (o.optString("u", "sekali") == "sekali") break
+                dari = k.clone() as Calendar
+                dari.add(Calendar.DAY_OF_MONTH, 1)
+            }
+        }
+        return hasil
+    }
+
+    fun jadwalkanCatatan(ctx: Context) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val i = Intent(ctx, SholatReceiver::class.java).setAction(SholatReceiver.AKSI_CATATAN)
+        val semua = pengingatCatatan(ctx, System.currentTimeMillis() + 1000, 3)
+        val min = semua.minByOrNull { it.first }
+        if (min == null) { am.cancel(pi(ctx, 7003, i)); return }
+        pasang(ctx, min.first, pi(ctx, 7003, i))
+    }
+
+    fun cekCatatan(ctx: Context) {
+        if (!bolehNotif(ctx)) return
+        val now = System.currentTimeMillis()
+        val namaHari = arrayOf("Ahad", "Senin", "Selasa", "Rabu", "Kamis", "Jum'at", "Sabtu")
+        val bulan = arrayOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+        for ((waktuMs, o, kj) in pengingatCatatan(ctx, now - 20 * 60 * 1000L, 3)) {
+            if (waktuMs > now + 30 * 1000L) continue
+            val (k, sisa) = kj
+            val kunci = "cat|" + o.optString("id") + "|" + k.timeInMillis + "|" + sisa
+            if (!tandai(ctx, kunci)) continue
+            val label = when (sisa) { 0 -> "Hari ini"; 1 -> "Besok"; 2 -> "Lusa"; else -> "$sisa hari lagi" }
+            val jam = o.optString("j", "")
+            val tgl = "${namaHari[k.get(Calendar.DAY_OF_WEEK) - 1]}, ${k.get(Calendar.DAY_OF_MONTH)} ${bulan[k.get(Calendar.MONTH)]} ${k.get(Calendar.YEAR)}" +
+                (if (jam.isNotEmpty()) " pukul $jam" else "")
+            val isi = o.optString("k", "")
+            tampilIstimewa(ctx, kunci.hashCode() and 0x7fffffff, "📝 $label: ${o.optString("n", "Catatan")}", tgl + (if (isi.isNotEmpty()) "\n$isi" else ""))
+        }
     }
 
     // ---------------------------------------------------------------- waktu istimewa
@@ -538,6 +681,7 @@ class SholatReceiver : BroadcastReceiver() {
         const val AKSI_SHOLAT = "safarimaulid.SHOLAT"
         const val AKSI_ISTIMEWA = "safarimaulid.ISTIMEWA"
         const val AKSI_HENTIKAN = "safarimaulid.HENTIKAN"
+        const val AKSI_CATATAN = "safarimaulid.CATATAN"
     }
 
     override fun onReceive(ctx: Context, intent: Intent) {
@@ -554,6 +698,7 @@ class SholatReceiver : BroadcastReceiver() {
                     }
                 }
                 AKSI_ISTIMEWA -> Sholat.cekIstimewa(ctx)
+                AKSI_CATATAN -> Sholat.cekCatatan(ctx)
                 AKSI_HENTIKAN -> {
                     val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     nm.cancel(intent.getIntExtra("nid", 0))
@@ -570,3 +715,91 @@ class SholatBootReceiver : BroadcastReceiver() {
         try { Sholat.jadwalkan(ctx) } catch (e: Exception) { }
     }
 }
+
+/** Memutar adzan di jalur ALARM (tetap berbunyi walau HP senyap), dengan notifikasi & tombol Hentikan. */
+class AdzanService : android.app.Service() {
+    private var pemutar: android.media.MediaPlayer? = null
+    private val h = Handler(Looper.getMainLooper())
+
+    override fun onBind(intent: Intent?): android.os.IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "STOP") { berhenti(); return START_NOT_STICKY }
+        val waktu = intent?.getStringExtra("waktu") ?: "dzuhur"
+        val menit = intent?.getIntExtra("menit", -1) ?: -1
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val kanal = "adzan_putar_v1"
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(kanal) == null) {
+            val ch = NotificationChannel(kanal, "Adzan (tetap bunyi saat senyap)", NotificationManager.IMPORTANCE_HIGH)
+            ch.setSound(null, null)
+            ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            nm.createNotificationChannel(ch)
+        }
+        val stopI = Intent(this, AdzanService::class.java).setAction("STOP")
+        val fl = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        val stopPI = PendingIntent.getService(this, 9200, stopI, fl)
+        val lokasi = Sholat.atur(this).optString("nama", "")
+        val isi = "Allahu Akbar, Allahu Akbar… " + (if (lokasi.isNotEmpty()) "Wilayah $lokasi" else "Safari Maulid")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, kanal)
+        else Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH)
+        b.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(Sholat.judulSholat(waktu, if (menit >= 0) menit else null))
+            .setContentText(isi)
+            .setStyle(Notification.BigTextStyle().bigText(isi))
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setOngoing(true)
+            .setContentIntent(Sholat.bukaAppPI(this, 9201))
+            .setDeleteIntent(stopPI)
+        if (Build.VERSION.SDK_INT >= 23) {
+            b.addAction(Notification.Action.Builder(null as Icon?, "Hentikan adzan", stopPI).build())
+        } else {
+            b.addAction(0, "Hentikan adzan", stopPI)
+        }
+        val notif = b.build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(9202, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            startForeground(9202, notif)
+        }
+        try {
+            pemutar?.release()
+            val mp = android.media.MediaPlayer()
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            mp.setDataSource(this, Sholat.uriAdzan(this, waktu))
+            mp.setOnCompletionListener { berhenti() }
+            mp.setOnErrorListener { _, _, _ -> berhenti(); true }
+            mp.prepare()
+            mp.start()
+            pemutar = mp
+        } catch (e: Exception) {
+            berhenti()
+            return START_NOT_STICKY
+        }
+        h.removeCallbacksAndMessages(null)
+        h.postDelayed({ berhenti() }, 7 * 60 * 1000L) // pengaman
+        return START_NOT_STICKY
+    }
+
+    private fun berhenti() {
+        h.removeCallbacksAndMessages(null)
+        try { pemutar?.stop() } catch (e: Exception) { }
+        try { pemutar?.release() } catch (e: Exception) { }
+        pemutar = null
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
+        else stopForeground(true)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        h.removeCallbacksAndMessages(null)
+        try { pemutar?.release() } catch (e: Exception) { }
+        pemutar = null
+        super.onDestroy()
+    }
+}
+
