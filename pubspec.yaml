@@ -15,9 +15,10 @@ dependencies:
   url_launcher: ^6.3.1
   permission_handler: ^11.3.1
   shared_preferences: ^2.3.3
-  record: ^7.2.0
-  audioplayers: ^6.8.1
-  path_provider: ^2.1.5
+  # rentang versi: pub otomatis memilih versi tertinggi yang cocok dengan Flutter 3.38 di GitHub Actions
+  record: '>=6.0.0 <8.0.0'
+  audioplayers: '>=6.1.0 <6.8.0'
+  path_provider: '>=2.1.0 <3.0.0'
 
 dev_dependencies:
   flutter_launcher_icons: ^0.14.1
