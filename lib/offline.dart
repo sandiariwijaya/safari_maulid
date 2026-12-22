@@ -34,6 +34,15 @@ class SinkronOffline extends ChangeNotifier {
     terakhir = ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
   }
 
+  /// Saat aplikasi dibuka: simpan data hanya bila belum pernah, atau sudah lebih dari 12 jam
+  /// (agar tidak terlalu banyak permintaan ke hosting yang memicu verifikasi keamanan).
+  Future<void> otomatis() async {
+    await _muatWaktu();
+    final t = terakhir;
+    if (t != null && DateTime.now().difference(t) < const Duration(hours: 12)) return;
+    await mulai();
+  }
+
   /// [tampilkan]: tunjukkan banner kemajuan. Otomatis tampil bila data belum pernah tersimpan.
   Future<void> mulai({bool tampilkan = false}) async {
     if (jalan) {

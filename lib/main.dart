@@ -20,7 +20,7 @@ import 'sholat.dart';
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
 const String kUa = 'SafariMaulidApp/2.3';
-const String kVersi = '2.4.2';
+const String kVersi = '2.4.3';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -144,7 +144,7 @@ class SafariMaulidApp extends StatelessWidget {
               titleTextStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white),
             ),
           ),
-          home: const LayarPembuka(),
+          home: const HalamanUtama(),
         );
       },
     );
@@ -432,7 +432,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
     _ambilJadwal();
     SholatApp.i.mulai();
     CatatanApp.i.muat();
-    Future.delayed(const Duration(milliseconds: 1200), () {
+    Future.delayed(const Duration(milliseconds: 1500), () {
       if (mounted && Atur.i.iklan) tampilkanIklan(context);
     });
   }
@@ -542,7 +542,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
 
   /// Saat aplikasi dibuka: menyamakan data tersimpan di HP dengan web (semua halaman, kitab, doa,
   /// jadwal, dll. kecuali foto galeri) sehingga tetap bisa dibuka saat offline.
-  void _mulaiSinkron() => SinkronOffline.i.mulai();
+  void _mulaiSinkron() => SinkronOffline.i.otomatis();
 
   @override
   void dispose() {
@@ -2010,7 +2010,8 @@ class _HalamanWebState extends State<HalamanWeb> {
                     return NavigationActionPolicy.CANCEL;
                   }
                   // tautan ke beranda web (logo, keluar admin, dsb.) -> kembali ke menu utama aplikasi
-                  if (aksi.isForMainFrame && _halamanBeranda(u)) {
+                  // hanya bila diketuk pengguna; pengalihan otomatis (mis. verifikasi keamanan hosting) dibiarkan
+                  if (aksi.isForMainFrame && aksi.hasGesture == true && _halamanBeranda(u)) {
                     _keMenu();
                     return NavigationActionPolicy.CANCEL;
                   }
@@ -2255,96 +2256,6 @@ class _TombolPengaturanState extends State<TombolPengaturan> with SingleTickerPr
                 ),
               ),
             );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-/// Layar pembuka: menyambung halus dari layar pembuka Android (latar & logo sama),
-/// logo membesar pelan, tulisan muncul, lalu memudar ke halaman depan.
-class LayarPembuka extends StatefulWidget {
-  const LayarPembuka({super.key});
-  @override
-  State<LayarPembuka> createState() => _LayarPembukaState();
-}
-
-class _LayarPembukaState extends State<LayarPembuka> with SingleTickerProviderStateMixin {
-  late final AnimationController _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
-  bool _siap = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_siap) return;
-    _siap = true;
-    // gambar dimuat dulu supaya frame pertama langsung ada logonya (tidak berkedip)
-    precacheImage(const AssetImage('assets/splash_logo.png'), context).whenComplete(() {
-      if (!mounted) return;
-      _a.forward();
-      Future.delayed(const Duration(milliseconds: 1900), _masuk);
-    });
-  }
-
-  void _masuk() {
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(PageRouteBuilder(
-      transitionDuration: const Duration(milliseconds: 700),
-      pageBuilder: (_, __, ___) => const HalamanUtama(),
-      transitionsBuilder: (_, anim, __, child) {
-        final c = CurvedAnimation(parent: anim, curve: Curves.easeInOutCubic);
-        return FadeTransition(
-          opacity: c,
-          child: ScaleTransition(scale: Tween(begin: 1.04, end: 1.0).animate(c), child: child),
-        );
-      },
-    ));
-  }
-
-  @override
-  void dispose() {
-    _a.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ukuran = MediaQuery.of(context).size;
-    final akhir = math.min(ukuran.width * .74, ukuran.height * .46);
-    final awal = math.min(200.0, akhir); // kira-kira sebesar logo di layar pembuka Android
-    return Scaffold(
-      backgroundColor: kMaroon,
-      body: Center(
-        child: AnimatedBuilder(
-          animation: _a,
-          builder: (context, _) {
-            final v = Curves.easeInOutCubic.transform(_a.value);
-            final teks = Curves.easeOutCubic.transform(((_a.value - .35) / .65).clamp(0.0, 1.0));
-            final besar = awal + (akhir - awal) * v;
-            return Column(mainAxisSize: MainAxisSize.min, children: [
-              Container(
-                width: besar,
-                height: besar,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [BoxShadow(color: kGold2.withValues(alpha: .30 * v), blurRadius: 36 * v + 1, spreadRadius: 4 * v)],
-                ),
-                child: Image.asset('assets/splash_logo.png', fit: BoxFit.contain, gaplessPlayback: true, filterQuality: FilterQuality.medium),
-              ),
-              SizedBox(height: 18 * teks),
-              Opacity(
-                opacity: teks,
-                child: Transform.translate(
-                  offset: Offset(0, 10 * (1 - teks)),
-                  child: const Column(children: [
-                    Text('KARESIDENAN MADIUN', style: TextStyle(color: kGold2, fontWeight: FontWeight.w800, letterSpacing: 3, fontSize: 13)),
-                    SizedBox(height: 4),
-                    Text('Majlis Dzikir, Sholawat & Taklim', style: TextStyle(color: Colors.white70, fontSize: 12.5)),
-                  ]),
-                ),
-              ),
-            ]);
           },
         ),
       ),
