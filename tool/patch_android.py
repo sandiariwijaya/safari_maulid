@@ -29,6 +29,7 @@ IZIN_SHOLAT = [
     "android.permission.WAKE_LOCK",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+    "android.permission.RECORD_AUDIO",
 ]
 for izin in IZIN_SHOLAT:
     if izin not in man:

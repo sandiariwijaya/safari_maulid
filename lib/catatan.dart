@@ -3,7 +3,13 @@
 // Disimpan di HP. Pengingat dijadwalkan di Android (Sholat.kt) sehingga
 // tetap muncul walau aplikasi ditutup.
 // =====================================================================
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -48,6 +54,7 @@ class Catatan {
   int warna;
   String jenis; // 'jadwal' (dengan tanggal & pengingat) atau 'catatan' (catatan biasa, tanpa notifikasi)
   int diubah; // waktu terakhir diubah (ms)
+  List<Map<String, dynamic>> rekaman; // rekaman suara: {f: nama file, d: detik, t: waktu rekam ms}
 
   Catatan({
     required this.id,
@@ -63,7 +70,8 @@ class Catatan {
     this.warna = 0,
     this.jenis = 'jadwal',
     this.diubah = 0,
-  });
+    List<Map<String, dynamic>>? rekaman,
+  }) : rekaman = rekaman ?? [];
 
   bool get biasa => jenis == 'catatan';
 
@@ -83,6 +91,7 @@ class Catatan {
         'w': warna,
         'je': jenis,
         'du': diubah,
+        'rk': rekaman,
       };
 
   static Catatan dariJson(Map m) {
@@ -107,6 +116,7 @@ class Catatan {
       warna: (m['w'] as num?)?.toInt() ?? 0,
       jenis: m['je'] == 'catatan' ? 'catatan' : 'jadwal',
       diubah: (m['du'] as num?)?.toInt() ?? 0,
+      rekaman: [for (final r in (m['rk'] is List ? m['rk'] as List : const [])) if (r is Map) Map<String, dynamic>.from(r)],
     )..ingat = m['on'] != false || m['je'] == 'catatan';
   }
 
@@ -155,6 +165,22 @@ class Catatan {
   }
 }
 
+Future<Directory> folderRekaman() async {
+  final d = Directory('${(await getApplicationDocumentsDirectory()).path}/rekaman');
+  if (!await d.exists()) await d.create(recursive: true);
+  return d;
+}
+
+Future<void> hapusFileRekaman(String nama) async {
+  if (nama.isEmpty || nama.contains('/')) return;
+  try {
+    final f = File('${(await folderRekaman()).path}/$nama');
+    if (await f.exists()) await f.delete();
+  } catch (_) {}
+}
+
+String durasiTeks(int detik) => '${detik ~/ 60}:${dua(detik % 60)}';
+
 class CatatanApp extends ChangeNotifier {
   CatatanApp._();
   static final CatatanApp i = CatatanApp._();
@@ -200,6 +226,11 @@ class CatatanApp extends ChangeNotifier {
   }
 
   Future<void> hapus(String id) async {
+    for (final c in daftar.where((x) => x.id == id)) {
+      for (final r in c.rekaman) {
+        await hapusFileRekaman('${r['f']}');
+      }
+    }
     daftar.removeWhere((x) => x.id == id);
     await _simpan();
   }
@@ -325,6 +356,7 @@ class _HalamanCatatanState extends State<HalamanCatatan> with SingleTickerProvid
                 _Info(Icons.event_rounded,
                     b == null ? 'Sudah lewat' : '${_hariNama[b.weekday - 1]}, ${b.day} ${_bulanNama[b.month - 1]} ${b.year}${c.jam.isNotEmpty ? ' · ${c.jam}' : ''}'),
                 _Info(Icons.repeat_rounded, c.teksUlang),
+                if (c.rekaman.isNotEmpty) _Info(Icons.mic_rounded, '${c.rekaman.length} rekaman'),
                 if (c.ingat)
                   _Info(Icons.notifications_active_rounded, '${c.h == 0 ? 'Hari H' : 'H-${c.h}'}${c.hariH && c.h > 0 ? ' & hari H' : ''} · ${c.jamIngat}')
                 else
@@ -388,7 +420,10 @@ class _HalamanCatatanState extends State<HalamanCatatan> with SingleTickerProvid
                         Text(c.ket, maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kInk, fontSize: 13.5, height: 1.35)),
                       ],
                       const SizedBox(height: 6),
-                      _Info(Icons.update_rounded, _waktuUbah(c.diubah)),
+                      Wrap(spacing: 10, children: [
+                        _Info(Icons.update_rounded, _waktuUbah(c.diubah)),
+                        if (c.rekaman.isNotEmpty) _Info(Icons.mic_rounded, '${c.rekaman.length} rekaman'),
+                      ]),
                     ]),
                   );
                 },
@@ -486,6 +521,9 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
   late final TextEditingController _judul;
   late final TextEditingController _ket;
   late Catatan c;
+  final List<String> _rekamBaru = []; // dibuat di sesi ini (dihapus bila tidak disimpan)
+  final List<String> _rekamDibuang = []; // dihapus pengguna (file dihapus saat disimpan)
+  bool _tersimpan = false;
 
   @override
   void initState() {
@@ -501,6 +539,11 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
 
   @override
   void dispose() {
+    if (!_tersimpan) {
+      for (final f in _rekamBaru) {
+        hapusFileRekaman(f);
+      }
+    }
     _judul.dispose();
     _ket.dispose();
     super.dispose();
@@ -525,6 +568,10 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
     }
     if (c.ingat && !c.biasa) await Permission.notification.request();
     await CatatanApp.i.simpanSatu(c);
+    _tersimpan = true;
+    for (final f in _rekamDibuang) {
+      await hapusFileRekaman(f);
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -542,6 +589,10 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
     );
     if (ok == true) {
       await CatatanApp.i.hapus(c.id);
+      for (final f in [..._rekamBaru, ..._rekamDibuang]) {
+        await hapusFileRekaman(f);
+      }
+      _tersimpan = true;
       if (mounted) Navigator.of(context).pop();
     }
   }
@@ -595,6 +646,24 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
           decoration: dek(c.biasa ? 'Isi catatan' : 'Keterangan / tempat (opsional)', Icons.notes_rounded).copyWith(alignLabelWithHint: true),
         ),
         const SizedBox(height: 12),
+        kotak([
+          BagianRekaman(
+            rekaman: c.rekaman,
+            onTambah: (r) => setState(() {
+              c.rekaman.add(r);
+              _rekamBaru.add('${r['f']}');
+            }),
+            onHapus: (r) => setState(() {
+              c.rekaman.remove(r);
+              final f = '${r['f']}';
+              if (_rekamBaru.remove(f)) {
+                hapusFileRekaman(f);
+              } else {
+                _rekamDibuang.add(f);
+              }
+            }),
+          ),
+        ]),
         if (!c.biasa) kotak([
           ListTile(
             leading: Icon(Icons.event_rounded, color: t.utama),
@@ -726,3 +795,276 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
     );
   }
 }
+
+// ---------------------------------------------------------------------
+// Rekam & putar suara di catatan
+// ---------------------------------------------------------------------
+class BagianRekaman extends StatefulWidget {
+  final List<Map<String, dynamic>> rekaman;
+  final void Function(Map<String, dynamic>) onTambah;
+  final void Function(Map<String, dynamic>) onHapus;
+  const BagianRekaman({super.key, required this.rekaman, required this.onTambah, required this.onHapus});
+  @override
+  State<BagianRekaman> createState() => _BagianRekamanState();
+}
+
+class _BagianRekamanState extends State<BagianRekaman> {
+  final AudioRecorder _perekam = AudioRecorder();
+  final AudioPlayer _pemutar = AudioPlayer();
+  bool _merekam = false;
+  bool _jeda = false;
+  int _detik = 0;
+  Timer? _t;
+  String? _fileRekam;
+  String? _diputar; // nama file yang sedang diputar
+  bool _main = false;
+  Duration _posisi = Duration.zero;
+  Duration _panjang = Duration.zero;
+  final List<StreamSubscription> _langganan = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _langganan.add(_pemutar.onPositionChanged.listen((p) {
+      if (mounted) setState(() => _posisi = p);
+    }));
+    _langganan.add(_pemutar.onDurationChanged.listen((d) {
+      if (mounted) setState(() => _panjang = d);
+    }));
+    _langganan.add(_pemutar.onPlayerComplete.listen((_) {
+      if (mounted) setState(() { _main = false; _posisi = Duration.zero; });
+    }));
+    _langganan.add(_pemutar.onPlayerStateChanged.listen((s) {
+      if (mounted) setState(() => _main = s == PlayerState.playing);
+    }));
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    for (final l in _langganan) {
+      l.cancel();
+    }
+    if (_merekam) {
+      _perekam.stop().then((p) {
+        if (p != null) {
+          try { File(p).deleteSync(); } catch (_) {}
+        }
+      });
+    }
+    _perekam.dispose();
+    _pemutar.dispose();
+    super.dispose();
+  }
+
+  Future<void> _mulai() async {
+    final izin = await Permission.microphone.request();
+    if (!izin.isGranted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text('Izin mikrofon diperlukan untuk merekam suara'),
+        ));
+      }
+      return;
+    }
+    await _pemutar.stop();
+    final dir = await folderRekaman();
+    final nama = 'rek_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    final path = '${dir.path}/$nama';
+    try {
+      await _perekam.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000, sampleRate: 22050, numChannels: 1),
+        path: path,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(behavior: SnackBarBehavior.floating, content: Text('Gagal merekam: $e')));
+      }
+      return;
+    }
+    _fileRekam = nama;
+    _detik = 0;
+    _t?.cancel();
+    _t = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!_jeda && mounted) setState(() => _detik++);
+    });
+    setState(() { _merekam = true; _jeda = false; _main = false; _diputar = null; });
+  }
+
+  Future<void> _jedaLanjut() async {
+    if (_jeda) {
+      await _perekam.resume();
+    } else {
+      await _perekam.pause();
+    }
+    setState(() => _jeda = !_jeda);
+  }
+
+  Future<void> _berhenti({bool batal = false}) async {
+    _t?.cancel();
+    final p = await _perekam.stop();
+    final nama = _fileRekam;
+    setState(() { _merekam = false; _jeda = false; });
+    if (p == null || nama == null) return;
+    if (batal || _detik < 1) {
+      try { await File(p).delete(); } catch (_) {}
+      return;
+    }
+    widget.onTambah({'f': nama, 'd': _detik, 't': DateTime.now().millisecondsSinceEpoch});
+  }
+
+  Future<void> _putar(Map<String, dynamic> r) async {
+    final nama = '${r['f']}';
+    if (_diputar == nama && _main) {
+      await _pemutar.pause();
+      return;
+    }
+    if (_diputar == nama && !_main && _posisi > Duration.zero) {
+      await _pemutar.resume();
+      return;
+    }
+    final dir = await folderRekaman();
+    final f = File('${dir.path}/$nama');
+    if (!await f.exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(behavior: SnackBarBehavior.floating, content: Text('File rekaman tidak ditemukan')));
+      }
+      return;
+    }
+    setState(() { _diputar = nama; _posisi = Duration.zero; _panjang = Duration(seconds: (r['d'] as num?)?.toInt() ?? 0); });
+    await _pemutar.stop();
+    await _pemutar.play(DeviceFileSource(f.path));
+  }
+
+  Future<void> _hapus(Map<String, dynamic> r) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Hapus rekaman?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Batal')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700), onPressed: () => Navigator.pop(d, true), child: const Text('Hapus')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    if (_diputar == '${r['f']}') {
+      await _pemutar.stop();
+      _diputar = null;
+    }
+    widget.onHapus(r);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Atur.i.tema;
+    final l = widget.rekaman;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.mic_rounded, color: t.utama),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Rekaman suara', style: TextStyle(fontWeight: FontWeight.w700))),
+          if (!_merekam)
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFD32F2F), visualDensity: VisualDensity.compact),
+              onPressed: _mulai,
+              icon: const Icon(Icons.fiber_manual_record_rounded, size: 18),
+              label: const Text('Rekam'),
+            ),
+        ]),
+        if (_merekam)
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+            decoration: BoxDecoration(color: const Color(0xFFFFEBEE), borderRadius: BorderRadius.circular(14)),
+            child: Row(children: [
+              _TitikRekam(aktif: !_jeda),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '${_jeda ? 'Dijeda' : 'Merekam…'}  ${durasiTeks(_detik)}',
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFC62828), fontSize: 15, fontFeatures: [FontFeature.tabularFigures()]),
+                ),
+              ),
+              IconButton(tooltip: 'Batal', onPressed: () => _berhenti(batal: true), icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFC62828))),
+              IconButton(tooltip: _jeda ? 'Lanjut' : 'Jeda', onPressed: _jedaLanjut, icon: Icon(_jeda ? Icons.mic_rounded : Icons.pause_rounded, color: const Color(0xFFC62828))),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC62828), visualDensity: VisualDensity.compact),
+                onPressed: () => _berhenti(),
+                child: const Text('Selesai'),
+              ),
+            ]),
+          ),
+        if (l.isEmpty && !_merekam)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Rekam ceramah, nasihat atau catatan suara. Tersimpan di HP.', style: TextStyle(color: kMuted, fontSize: 12.5)),
+          ),
+        for (var i = 0; i < l.length; i++)
+          Builder(builder: (context) {
+            final r = l[i];
+            final nama = '${r['f']}';
+            final ini = _diputar == nama;
+            final total = ini && _panjang > Duration.zero ? _panjang : Duration(seconds: (r['d'] as num?)?.toInt() ?? 0);
+            final pos = ini ? _posisi : Duration.zero;
+            final tgl = DateTime.fromMillisecondsSinceEpoch((r['t'] as num?)?.toInt() ?? 0);
+            return Container(
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+              decoration: BoxDecoration(color: kCream, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE8DCC6))),
+              child: Row(children: [
+                IconButton(
+                  onPressed: _merekam ? null : () => _putar(r),
+                  icon: Icon(ini && _main ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded, color: t.utama, size: 36),
+                ),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Rekaman ${i + 1} · ${tgl.day} ${_bulanNama[tgl.month - 1]} ${dua(tgl.hour)}:${dua(tgl.minute)}',
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(trackHeight: 3, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6), overlayShape: SliderComponentShape.noOverlay),
+                      child: Slider(
+                        value: total.inMilliseconds == 0 ? 0 : (pos.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0),
+                        activeColor: t.utama,
+                        onChanged: ini && total.inMilliseconds > 0
+                            ? (v) => _pemutar.seek(Duration(milliseconds: (v * total.inMilliseconds).round()))
+                            : null,
+                      ),
+                    ),
+                    Text('${durasiTeks(pos.inSeconds)} / ${durasiTeks(total.inSeconds)}', style: const TextStyle(color: kMuted, fontSize: 11.5)),
+                  ]),
+                ),
+                IconButton(tooltip: 'Hapus rekaman', onPressed: _merekam ? null : () => _hapus(r), icon: const Icon(Icons.delete_outline_rounded, color: kMuted)),
+              ]),
+            );
+          }),
+      ]),
+    );
+  }
+}
+
+class _TitikRekam extends StatefulWidget {
+  final bool aktif;
+  const _TitikRekam({required this.aktif});
+  @override
+  State<_TitikRekam> createState() => _TitikRekamState();
+}
+
+class _TitikRekamState extends State<_TitikRekam> with SingleTickerProviderStateMixin {
+  late final AnimationController _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+  @override
+  void dispose() {
+    _a.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: widget.aktif ? Tween(begin: .3, end: 1.0).animate(_a) : const AlwaysStoppedAnimation(1.0),
+        child: const Icon(Icons.fiber_manual_record_rounded, color: Color(0xFFD32F2F), size: 18),
+      );
+}
+
