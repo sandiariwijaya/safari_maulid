@@ -344,7 +344,7 @@ keep = os.path.join(raw, "keep.xml")
 if os.path.isdir(raw):
     open(keep, "w", encoding="utf-8").write('<?xml version="1.0" encoding="utf-8"?>\n<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@raw/*" />\n')
 
-# ---------- layar pembuka (splash): latar merah marun + logo sebesar mungkin
+# ---------- layar pembuka (splash): latar hitam + logo sebesar mungkin
 res = "android/app/src/main/res"
 for folder, src, nama in (("drawable-nodpi", "assets/splash_icon.png", "splash_icon.png"),
                           ("drawable-xxhdpi", "assets/splash_logo.png", "splash_logo.png")):
@@ -353,7 +353,7 @@ for folder, src, nama in (("drawable-nodpi", "assets/splash_icon.png", "splash_i
         shutil.copy(src, os.path.join(res, folder, nama))
 LATAR = """<?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item><color android:color="#6B1010"/></item>
+    <item><color android:color="#000000"/></item>
     <item><bitmap android:gravity="center" android:src="@drawable/splash_logo"/></item>
 </layer-list>
 """
@@ -364,7 +364,7 @@ for folder in ("drawable", "drawable-v21"):
 GAYA31 = """<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
-        <item name="android:windowSplashScreenBackground">#6B1010</item>
+        <item name="android:windowSplashScreenBackground">#000000</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>

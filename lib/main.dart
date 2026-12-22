@@ -20,7 +20,7 @@ import 'sholat.dart';
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
 const String kUa = 'SafariMaulidApp/2.3';
-const String kVersi = '2.4.3';
+const String kVersi = '2.4.4';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
