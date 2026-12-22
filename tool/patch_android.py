@@ -48,7 +48,8 @@ PENERIMA = """
     </application>"""
 # izin lokasi otomatis mewajibkan GPS -> tablet/HP tanpa GPS jadi tidak didukung Play Store.
 # Dijadikan opsional supaya semua perangkat tetap bisa memasang aplikasi.
-for fitur in ("android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network"):
+for fitur in ("android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network",
+              "android.hardware.microphone"):  # izin rekam suara -> mikrofon dijadikan opsional
     if fitur + '"' not in man:
         man = re.sub(r"(<manifest[^>]*>)", lambda m, f=fitur: m.group(1) + f'\n    <uses-feature android:name="{f}" android:required="false"/>', man, count=1)
 if "SholatReceiver" in man and "AdzanService" not in man:
