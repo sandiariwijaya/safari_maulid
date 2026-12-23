@@ -168,7 +168,7 @@ class BannerSinkron extends StatelessWidget {
           isi = Container(
             key: const ValueKey('banner'),
             width: double.infinity,
-            padding: EdgeInsets.fromLTRB(14, 10, 14, 10 + MediaQuery.of(context).padding.bottom),
+            padding: EdgeInsets.fromLTRB(12, 6, 8, 6 + MediaQuery.of(context).padding.bottom),
             decoration: BoxDecoration(
               color: gagal ? const Color(0xFF8D4B00) : (selesai ? const Color(0xFF1B7A3D) : t.gelap),
               boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 10, offset: Offset(0, -2))],
@@ -178,32 +178,34 @@ class BannerSinkron extends StatelessWidget {
                 Icon(
                   gagal ? Icons.cloud_off_rounded : (selesai ? Icons.offline_pin_rounded : Icons.download_for_offline_rounded),
                   color: Colors.white,
-                  size: 22,
+                  size: 16,
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     gagal
-                        ? 'Belum semua data tersimpan (internet terputus). Akan dicoba lagi saat aplikasi dibuka.'
+                        ? 'Belum semua tersimpan (offline) — dicoba lagi nanti'
                         : selesai
-                            ? 'Data tersimpan ✓ Kitab, doa, jadwal & halaman lain bisa dibuka tanpa internet.'
-                            : 'Menyimpan data agar bisa dibuka offline… ${s.total > 0 ? '${(s.persen * 100).round()}%' : ''}',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                            ? '✓ Data tersimpan, bisa dibuka tanpa internet'
+                            : 'Menyimpan data offline… ${s.total > 0 ? '${(s.persen * 100).round()}%' : ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12),
                   ),
                 ),
                 if (!s.jalan)
                   InkWell(
                     onTap: s.tutup,
-                    child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.close_rounded, color: Colors.white70, size: 20)),
+                    child: const Padding(padding: EdgeInsets.all(2), child: Icon(Icons.close_rounded, color: Colors.white70, size: 16)),
                   ),
               ]),
               if (s.jalan) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 5),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: LinearProgressIndicator(
                     value: s.total > 0 ? s.persen : null,
-                    minHeight: 6,
+                    minHeight: 3,
                     backgroundColor: Colors.white24,
                     color: t.aksen,
                   ),

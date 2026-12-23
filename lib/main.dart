@@ -20,7 +20,7 @@ import 'sholat.dart';
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
 const String kUa = 'SafariMaulidApp/2.3';
-const String kVersi = '2.5.0';
+const String kVersi = '2.5.1';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -422,27 +422,21 @@ Future<bool> adaInternet() async {
 void bukaHalaman(BuildContext context, String alamat, String judul) {
   final pesan = ScaffoldMessenger.maybeOf(context);
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => HalamanWeb(alamat: kWeb + alamat, judul: judul)));
+  // halaman tersimpan sudah memberi tanda "Offline" kecil sendiri; pesan hanya untuk halaman yang wajib internet
+  if (!perluInternet(alamat)) return;
   adaInternet().then((ok) {
     if (ok || pesan == null) return;
-    final wajib = perluInternet(alamat);
     pesan
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
         behavior: SnackBarBehavior.floating,
-        duration: Duration(seconds: wajib ? 6 : 3),
-        backgroundColor: wajib ? const Color(0xFFB24A07) : const Color(0xFF37474F),
-        content: Row(children: [
-          Icon(wajib ? Icons.wifi_off_rounded : Icons.offline_pin_rounded, color: Colors.white),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              wajib
-                  ? 'Halaman "$judul" memerlukan internet. Nyalakan data seluler / WiFi lalu muat ulang.'
-                  : 'Sedang offline — menampilkan data yang tersimpan di HP.',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ]),
+        duration: const Duration(seconds: 4),
+        backgroundColor: const Color(0xEE2B2118),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        margin: const EdgeInsets.fromLTRB(40, 0, 40, 14),
+        shape: const StadiumBorder(),
+        content: const Text('📶 Halaman ini perlu internet',
+            textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
       ));
   });
 }
