@@ -40,6 +40,8 @@ class SinkronOffline extends ChangeNotifier {
     await _muatWaktu();
     final t = terakhir;
     if (t != null && DateTime.now().difference(t) < const Duration(hours: 12)) return;
+    // jeda acak 5–60 detik agar HP yang dibuka bersamaan tidak menyerbu hosting di detik yang sama
+    await Future.delayed(Duration(seconds: 5 + DateTime.now().microsecond % 56));
     await mulai();
   }
 
@@ -82,6 +84,10 @@ class SinkronOffline extends ChangeNotifier {
                 n = (a[0] as num?)?.toInt() ?? n;
                 total = (a[1] as num?)?.toInt() ?? total;
                 notifyListeners();
+                // semua sudah terunduh: anggap selesai walau pesan "selesai" dari web tidak sampai
+                if (total > 0 && n >= total) {
+                  Future.delayed(const Duration(seconds: 2), () => _selesai(true));
+                }
               }
             },
           );
@@ -121,7 +127,7 @@ class SinkronOffline extends ChangeNotifier {
       _web = null;
     });
     if (tampil) {
-      Future.delayed(Duration(seconds: ok ? 4 : 6), () {
+      Future.delayed(Duration(seconds: ok ? 3 : 6), () {
         if (!jalan) {
           tampil = false;
           notifyListeners();

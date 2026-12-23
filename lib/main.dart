@@ -20,7 +20,7 @@ import 'sholat.dart';
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
 const String kUa = 'SafariMaulidApp/2.3';
-const String kVersi = '2.4.4';
+const String kVersi = '2.5.0';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -242,6 +242,12 @@ class Atur extends ChangeNotifier {
         final j = urutanMenu.indexOf('Waktu Istimewa');
         urutanMenu.insert(j < 0 ? urutanMenu.length : j + 1, 'Kalender');
       }
+      // menu baru "UMKM Jamaah" diletakkan sesudah Galeri
+      if (simpanMenu != null && !simpanMenu.contains('UMKM Jamaah')) {
+        urutanMenu.remove('UMKM Jamaah');
+        final j = urutanMenu.indexOf('Galeri');
+        urutanMenu.insert(j < 0 ? urutanMenu.length : j + 1, 'UMKM Jamaah');
+      }
       // menu baru "Doa Harian" diletakkan sesudah Kitab
       if (simpanMenu != null && !simpanMenu.contains('Doa Harian')) {
         urutanMenu.remove('Doa Harian');
@@ -379,6 +385,7 @@ const List<Menu> kMenu = [
   Menu(Icons.calendar_month_rounded, 'Kalender', 'kalender.php'),
   Menu(Icons.event_note_rounded, 'Jadwal', 'jadwal.php'),
   Menu(Icons.photo_library_rounded, 'Galeri', 'gallery.php'),
+  Menu(Icons.storefront_rounded, 'UMKM Jamaah', 'umkm.php'),
   Menu(Icons.history_edu_rounded, 'Sejarah', 'sejarah.php'),
   Menu(Icons.groups_rounded, 'Pengurus', 'struktur.php'),
   Menu(Icons.verified_rounded, 'Legalitas', 'legalitas.php'),
@@ -398,8 +405,46 @@ const List<(String, String, String)> kKitab = [
   ('tambahan', 'Tambahan', 'تَتِمَّةٌ'),
 ];
 
+/// Halaman yang hanya bisa dibuka dengan internet (tidak disimpan untuk offline).
+bool perluInternet(String alamat) =>
+    alamat.startsWith('#') ? false : RegExp(r'^(gallery|umkm|admin/|kebijakan-privasi)').hasMatch(alamat);
+
+/// Cek singkat apakah HP tersambung internet.
+Future<bool> adaInternet() async {
+  try {
+    final r = await InternetAddress.lookup('safarimaulid.web.id').timeout(const Duration(seconds: 3));
+    return r.isNotEmpty && r.first.rawAddress.isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+}
+
 void bukaHalaman(BuildContext context, String alamat, String judul) {
+  final pesan = ScaffoldMessenger.maybeOf(context);
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => HalamanWeb(alamat: kWeb + alamat, judul: judul)));
+  adaInternet().then((ok) {
+    if (ok || pesan == null) return;
+    final wajib = perluInternet(alamat);
+    pesan
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: wajib ? 6 : 3),
+        backgroundColor: wajib ? const Color(0xFFB24A07) : const Color(0xFF37474F),
+        content: Row(children: [
+          Icon(wajib ? Icons.wifi_off_rounded : Icons.offline_pin_rounded, color: Colors.white),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              wajib
+                  ? 'Halaman "$judul" memerlukan internet. Nyalakan data seluler / WiFi lalu muat ulang.'
+                  : 'Sedang offline — menampilkan data yang tersimpan di HP.',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ]),
+      ));
+  });
 }
 
 Future<void> bukaLuar(String url) async {
@@ -1163,8 +1208,16 @@ class _KotakMenu extends StatelessWidget {
               child: Icon(menu.ikon, color: login ? t.gelap : (warna != null ? Colors.white : t.aksen), size: 22 * k),
             ),
             const SizedBox(height: 5),
-            Text(judul, maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: login ? Colors.white : kInk)),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              if (perluInternet(menu.alamat)) ...[
+                Icon(Icons.wifi_rounded, size: 11, color: login ? Colors.white70 : kMuted),
+                const SizedBox(width: 2),
+              ],
+              Flexible(
+                child: Text(judul, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: login ? Colors.white : kInk)),
+              ),
+            ]),
           ]),
         ),
       ),
@@ -2231,14 +2284,14 @@ class _TombolPengaturanState extends State<TombolPengaturan> with SingleTickerPr
             final v = _a.value;
             final denyut = (math.sin(v * math.pi * 6) + 1) / 2; // 3x berdenyut per putaran
             return Container(
-              width: 44,
-              height: 44,
+              width: 37,
+              height: 37,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: const LinearGradient(colors: [kGold2, kGold], begin: Alignment.topLeft, end: Alignment.bottomRight),
                 border: Border.all(color: Colors.white.withValues(alpha: .85), width: 2),
                 boxShadow: [
-                  BoxShadow(color: kGold2.withValues(alpha: .35 + .35 * denyut), blurRadius: 6 + 10 * denyut, spreadRadius: 1 + 2 * denyut),
+                  BoxShadow(color: kGold2.withValues(alpha: .35 + .35 * denyut), blurRadius: 5 + 8.5 * denyut, spreadRadius: .8 + 1.7 * denyut),
                 ],
               ),
               child: Material(
@@ -2250,7 +2303,7 @@ class _TombolPengaturanState extends State<TombolPengaturan> with SingleTickerPr
                   child: Center(
                     child: Transform.rotate(
                       angle: v * 2 * math.pi,
-                      child: Icon(Icons.settings_rounded, color: t.gelap, size: 26),
+                      child: Icon(Icons.settings_rounded, color: t.gelap, size: 22),
                     ),
                   ),
                 ),
