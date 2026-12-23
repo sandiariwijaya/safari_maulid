@@ -20,7 +20,7 @@ import 'sholat.dart';
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
 const String kUa = 'SafariMaulidApp/2.3';
-const String kVersi = '2.5.1';
+const String kVersi = '2.5.2';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
 /// Untuk APK khusus pengurus, build dengan: --dart-define=ADMIN=true
@@ -1922,7 +1922,22 @@ class _HalamanWebState extends State<HalamanWeb> {
   }
 
   /// Ambil versi terbaru langsung dari web (melewati data tersimpan di HP).
+  DateTime? _segarTerakhir;
   Future<void> _segarkan() async {
+    final kini = DateTime.now();
+    if (_segarTerakhir != null && kini.difference(_segarTerakhir!) < const Duration(seconds: 20)) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+          shape: StadiumBorder(),
+          margin: EdgeInsets.fromLTRB(60, 0, 60, 14),
+          content: Text('Tunggu sebentar sebelum memuat ulang', textAlign: TextAlign.center, style: TextStyle(fontSize: 12)),
+        ));
+      return;
+    }
+    _segarTerakhir = kini;
     final now = await _web?.getUrl();
     if (now == null) return;
     final u = Uri.parse(now.toString());
@@ -2034,6 +2049,18 @@ class _HalamanWebState extends State<HalamanWeb> {
                 _tarik.endRefreshing();
                 if (!_pertamaSelesai) setState(() => _pertamaSelesai = true);
               },
+              onReceivedHttpError: (c, request, res) {
+                // halaman utama ditolak hosting (proteksi bot / batas akses) -> tampilkan pesan yang jelas
+                if (request.isForMainFrame == false) return;
+                final kode = res.statusCode ?? 0;
+                if (kode == 403 || kode == 404 || kode == 406 || kode == 409 || kode == 429 || kode == 503 || kode == 508) {
+                  _tarik.endRefreshing();
+                  setState(() {
+                    _pertamaSelesai = true;
+                    _error = 'blokir:$kode';
+                  });
+                }
+              },
               onReceivedError: (c, request, error) {
                 _tarik.endRefreshing();
                 if (request.isForMainFrame == false) return;
@@ -2105,6 +2132,8 @@ class _LayarOffline extends StatelessWidget {
   final VoidCallback onBeranda;
   const _LayarOffline({required this.pesan, required this.onCobaLagi, required this.onBeranda});
 
+  bool get blokir => pesan.startsWith('blokir:');
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -2113,15 +2142,17 @@ class _LayarOffline extends StatelessWidget {
       child: Center(
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.wifi_off_rounded, size: 50, color: kMaroon),
+            Icon(blokir ? Icons.hourglass_top_rounded : Icons.wifi_off_rounded, size: 50, color: kMaroon),
             const SizedBox(height: 10),
-            const Text('Tidak ada koneksi internet',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: kMaroon)),
+            Text(blokir ? 'Server sedang sibuk' : 'Tidak ada koneksi internet',
+                textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: kMaroon)),
             const SizedBox(height: 6),
-            const Text(
-                'Halaman ini belum tersimpan di HP. Jadwal, kitab, galeri, sejarah, pengurus, legalitas & panduan '
-                'tetap bisa dibuka dari data yang tersimpan saat terakhir online.',
-                textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.4)),
+            Text(
+                blokir
+                    ? 'Akses ke website dibatasi sementara oleh hosting. Tunggu 1–2 menit, lalu ketuk "Coba lagi".'
+                    : 'Halaman ini belum tersimpan di HP. Jadwal, kitab, sejarah, pengurus, legalitas & panduan '
+                        'tetap bisa dibuka dari data yang tersimpan saat terakhir online.',
+                textAlign: TextAlign.center, style: const TextStyle(color: kMuted, height: 1.4)),
             const SizedBox(height: 20),
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: kMaroon, padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14)),
@@ -2137,7 +2168,7 @@ class _LayarOffline extends StatelessWidget {
               label: const Text('Kembali ke menu'),
             ),
             const SizedBox(height: 10),
-            Text(pesan, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Color(0xFFB0A391))),
+            Text(blokir ? 'Kode ${pesan.substring(7)}' : pesan, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Color(0xFFB0A391))),
           ]),
         ),
       ),
