@@ -3,7 +3,7 @@ description: Aplikasi Safari Maulid Karesidenan Madiun - membuka website https:/
 publish_to: 'none'
 
 # 1.1.0 = versi tampil. versionCode otomatis = nomor build GitHub.
-version: 2.5.2+35
+version: 2.6.0+36
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -19,6 +19,7 @@ dependencies:
   record: '>=6.0.0 <8.0.0'
   audioplayers: '>=6.1.0 <6.8.0'
   path_provider: '>=2.1.0 <3.0.0'
+  sensors_plus: '>=6.0.0 <8.0.0'
 
 dev_dependencies:
   flutter_launcher_icons: ^0.14.1

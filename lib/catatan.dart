@@ -48,6 +48,10 @@ const List<Color> kWarnaCatatan = [
 ];
 
 const _hariNama = ['Senin', 'Selasa', 'Rabu', 'Kamis', "Jum'at", 'Sabtu', 'Ahad'];
+const _bulanPanjang = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+/// "Rabu Wage, 23 Desember 2026"
+String tglJawa(DateTime d) => '${_hariNama[d.weekday - 1]} ${pasaranJawa(d)}, ${d.day} ${_bulanPanjang[d.month - 1]} ${d.year}';
 const _bulanNama = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
 class Catatan {
@@ -68,6 +72,7 @@ class Catatan {
   List<int> hr; // hari dalam pekan (1=Senin … 7=Ahad) untuk mingguan / nhari / pasaran
   List<int> ke; // minggu ke- (1..4, 5 = terakhir) untuk nhari
   int ps; // pasaran 0..4 (Legi..Kliwon)
+  String tempat; // tempat (catatan biasa)
 
   Catatan({
     required this.id,
@@ -87,6 +92,7 @@ class Catatan {
     List<int>? hr,
     List<int>? ke,
     this.ps = 0,
+    this.tempat = '',
   })  : rekaman = rekaman ?? [],
         hr = hr ?? [],
         ke = ke ?? [];
@@ -113,6 +119,7 @@ class Catatan {
         'hr': hr,
         'ke': ke,
         'ps': ps,
+        'tp': tempat,
       };
 
   static Catatan dariJson(Map m) {
@@ -141,6 +148,7 @@ class Catatan {
       hr: [for (final x in (m['hr'] is List ? m['hr'] as List : const [])) if (x is num) x.toInt()],
       ke: [for (final x in (m['ke'] is List ? m['ke'] as List : const [])) if (x is num) x.toInt()],
       ps: (m['ps'] as num?)?.toInt() ?? 0,
+      tempat: '${m['tp'] ?? ''}',
     )..ingat = m['on'] != false || m['je'] == 'catatan';
   }
 
@@ -423,7 +431,7 @@ class _HalamanCatatanState extends State<HalamanCatatan> with SingleTickerProvid
   Widget _daftarCatatan() {
     final semua = CatatanApp.i.catatanBiasa;
     final q = _q.toLowerCase();
-    final l = q.isEmpty ? semua : semua.where((c) => c.judul.toLowerCase().contains(q) || c.ket.toLowerCase().contains(q)).toList();
+    final l = q.isEmpty ? semua : semua.where((c) => c.judul.toLowerCase().contains(q) || c.ket.toLowerCase().contains(q) || c.tempat.toLowerCase().contains(q)).toList();
     if (semua.isEmpty) {
       return _kosong(Icons.sticky_note_2_rounded, 'Belum ada catatan',
           'Tulis rangkuman pengajian, nasihat, kutipan, atau catatan apa saja. Catatan ini tanpa notifikasi.',
@@ -467,8 +475,9 @@ class _HalamanCatatanState extends State<HalamanCatatan> with SingleTickerProvid
                         Text(c.ket, maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kInk, fontSize: 13.5, height: 1.35)),
                       ],
                       const SizedBox(height: 6),
-                      Wrap(spacing: 10, children: [
-                        _Info(Icons.update_rounded, _waktuUbah(c.diubah)),
+                      Wrap(spacing: 10, runSpacing: 2, children: [
+                        _Info(Icons.event_rounded, tglJawa(c.tanggal)),
+                        if (c.tempat.isNotEmpty) _Info(Icons.place_rounded, c.tempat),
                         if (c.rekaman.isNotEmpty) _Info(Icons.mic_rounded, '${c.rekaman.length} rekaman'),
                       ]),
                     ]),
@@ -571,6 +580,7 @@ class HalamanUbahCatatan extends StatefulWidget {
 class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
   late final TextEditingController _judul;
   late final TextEditingController _ket;
+  late final TextEditingController _tempat;
   late Catatan c;
   final List<String> _rekamBaru = []; // dibuat di sesi ini (dihapus bila tidak disimpan)
   final List<String> _rekamDibuang = []; // dihapus pengguna (file dihapus saat disimpan)
@@ -586,6 +596,7 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
         : Catatan(id: '${n.microsecondsSinceEpoch}', judul: '', tanggal: DateTime(n.year, n.month, n.day), jenis: widget.jenis);
     _judul = TextEditingController(text: c.judul);
     _ket = TextEditingController(text: c.ket);
+    _tempat = TextEditingController(text: c.tempat);
   }
 
   @override
@@ -597,6 +608,7 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
     }
     _judul.dispose();
     _ket.dispose();
+    _tempat.dispose();
     super.dispose();
   }
 
@@ -613,6 +625,7 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
   Future<void> _simpan() async {
     c.judul = _judul.text.trim();
     c.ket = _ket.text.trim();
+    c.tempat = _tempat.text.trim();
     if (c.judul.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(behavior: SnackBarBehavior.floating, content: Text('Judul catatan belum diisi')));
       return;
@@ -832,7 +845,7 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
             style: SegmentedButton.styleFrom(visualDensity: VisualDensity.compact),
             segments: const [
               ButtonSegment(value: 'jadwal', label: Text('Jadwal'), icon: Icon(Icons.add_alarm_rounded)),
-              ButtonSegment(value: 'catatan', label: Text('Catatan biasa'), icon: Icon(Icons.sticky_note_2_rounded)),
+              ButtonSegment(value: 'catatan', label: Text('Catatan'), icon: Icon(Icons.sticky_note_2_rounded)),
             ],
             selected: {c.jenis},
             showSelectedIcon: false,
@@ -844,6 +857,27 @@ class _HalamanUbahCatatanState extends State<HalamanUbahCatatan> {
             textCapitalization: TextCapitalization.sentences,
             decoration: dek(c.biasa ? 'Judul (mis. Rangkuman pengajian Ahad)' : 'Judul (mis. Yasinan rutin)', Icons.title_rounded),
           ),
+          if (c.biasa) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () async {
+                final d = await showDatePicker(context: context, initialDate: c.tanggal, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                if (d != null) setState(() => c.tanggal = d);
+              },
+              child: InputDecorator(
+                decoration: dek('Tanggal', Icons.event_rounded).copyWith(suffixIcon: const Icon(Icons.expand_more_rounded)),
+                child: Text(tglJawa(c.tanggal), maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _tempat,
+              textCapitalization: TextCapitalization.words,
+              decoration: dek('Tempat (mis. Masjid Al-Falah, Madiun)', Icons.place_rounded),
+            ),
+          ],
           const SizedBox(height: 10),
           TextField(
             controller: _ket,
@@ -1254,22 +1288,46 @@ class _BagianRekamanState extends State<BagianRekaman> {
             margin: const EdgeInsets.only(top: 10),
             padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
             decoration: BoxDecoration(color: const Color(0xFFFFEBEE), borderRadius: BorderRadius.circular(14)),
-            child: Row(children: [
-              _TitikRekam(aktif: !_jeda),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '${_jeda ? 'Dijeda' : 'Merekam…'}  ${durasiTeks(_detik)}',
-                  style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFC62828), fontSize: 15, fontFeatures: [FontFeature.tabularFigures()]),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                _TitikRekam(aktif: !_jeda),
+                const SizedBox(width: 10),
+                Text(_jeda ? 'Dijeda' : 'Sedang merekam',
+                    style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFC62828), fontSize: 14.5)),
+                const Spacer(),
+                Text(durasiTeks(_detik),
+                    style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFFC62828), fontSize: 18, fontFeatures: [FontFeature.tabularFigures()])),
+                const SizedBox(width: 6),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFC62828), side: const BorderSide(color: Color(0xFFEF9A9A)), visualDensity: VisualDensity.compact),
+                    onPressed: () => _berhenti(batal: true),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: const Text('Batal'),
+                  ),
                 ),
-              ),
-              IconButton(tooltip: 'Batal', onPressed: () => _berhenti(batal: true), icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFC62828))),
-              IconButton(tooltip: _jeda ? 'Lanjut' : 'Jeda', onPressed: _jedaLanjut, icon: Icon(_jeda ? Icons.mic_rounded : Icons.pause_rounded, color: const Color(0xFFC62828))),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC62828), visualDensity: VisualDensity.compact),
-                onPressed: () => _berhenti(),
-                child: const Text('Selesai'),
-              ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFC62828), side: const BorderSide(color: Color(0xFFEF9A9A)), visualDensity: VisualDensity.compact),
+                    onPressed: _jedaLanjut,
+                    icon: Icon(_jeda ? Icons.mic_rounded : Icons.pause_rounded, size: 18),
+                    label: Text(_jeda ? 'Lanjut' : 'Jeda'),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC62828), visualDensity: VisualDensity.compact),
+                    onPressed: () => _berhenti(),
+                    icon: const Icon(Icons.stop_rounded, size: 18),
+                    label: const Text('Selesai'),
+                  ),
+                ),
+              ]),
             ]),
           ),
         if (l.isEmpty && !_merekam)

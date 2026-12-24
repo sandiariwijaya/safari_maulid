@@ -249,6 +249,16 @@ class MainActivity : FlutterActivity() {{
                             Sholat.jadwalkan(this)
                             result.success(null)
                         }}
+                        "lokasiAktif" -> {{
+                            val lm = getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+                            val aktif = if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled
+                                else (lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER))
+                            result.success(aktif)
+                        }}
+                        "bukaLokasi" -> {{
+                            startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                            result.success(null)
+                        }}
                         "bukaIzinAlarm" -> {{
                             if (Build.VERSION.SDK_INT >= 31) {{
                                 startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + packageName)))
