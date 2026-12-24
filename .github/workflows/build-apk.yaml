@@ -16,6 +16,9 @@ jobs:
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      # nomor versi (versionCode) harus selalu lebih besar dari yang pernah diunggah ke Play Store;
+      # repo baru mulai dari run 1, jadi ditambah 100
+      NOMOR_BUILD: ${{ github.run_number }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
@@ -54,14 +57,14 @@ jobs:
         run: |
           # bila server Maven sedang membatasi (429), tunggu lalu coba lagi (maks. 3x)
           for i in 1 2 3; do
-            flutter build apk --release --build-number=${{ github.run_number }} && break
+            flutter build apk --release --build-number=$((NOMOR_BUILD + 100)) && break
             if [ "$i" = 3 ]; then exit 1; fi
             echo "Build gagal, coba lagi dalam 90 detik ($i/3)…"; sleep 90
           done
 
       - name: Build AAB untuk Play Store (hanya jika keystore ada)
         if: env.KEYSTORE_BASE64 != ''
-        run: flutter build appbundle --release --build-number=${{ github.run_number }}
+        run: flutter build appbundle --release --build-number=$((NOMOR_BUILD + 100))
 
       - name: Kumpulkan hasil
         run: |
@@ -85,3 +88,4 @@ jobs:
         with:
           name: SafariMaulid-build-${{ github.run_number }}
           path: hasil/
+          retention-days: 3   # hasil build terhapus otomatis setelah 3 hari (hemat kuota penyimpanan)
