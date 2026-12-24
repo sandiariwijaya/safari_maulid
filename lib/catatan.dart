@@ -1302,29 +1302,35 @@ class _BagianRekamanState extends State<BagianRekaman> {
               const SizedBox(height: 8),
               Row(children: [
                 Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFC62828), side: const BorderSide(color: Color(0xFFEF9A9A)), visualDensity: VisualDensity.compact),
-                    onPressed: () => _berhenti(batal: true),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: const Text('Batal'),
+                  child: Tooltip(
+                    message: 'Batal',
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFC62828), side: const BorderSide(color: Color(0xFFEF9A9A)), minimumSize: const Size(0, 46)),
+                      onPressed: () => _berhenti(batal: true),
+                      child: const Icon(Icons.delete_outline_rounded, size: 26, semanticLabel: 'Batal'),
+                    ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFC62828), side: const BorderSide(color: Color(0xFFEF9A9A)), visualDensity: VisualDensity.compact),
-                    onPressed: _jedaLanjut,
-                    icon: Icon(_jeda ? Icons.mic_rounded : Icons.pause_rounded, size: 18),
-                    label: Text(_jeda ? 'Lanjut' : 'Jeda'),
+                  child: Tooltip(
+                    message: _jeda ? 'Lanjut' : 'Jeda',
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFC62828), side: const BorderSide(color: Color(0xFFEF9A9A)), minimumSize: const Size(0, 46)),
+                      onPressed: _jedaLanjut,
+                      child: Icon(_jeda ? Icons.mic_rounded : Icons.pause_rounded, size: 28, semanticLabel: _jeda ? 'Lanjut' : 'Jeda'),
+                    ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC62828), visualDensity: VisualDensity.compact),
-                    onPressed: () => _berhenti(),
-                    icon: const Icon(Icons.stop_rounded, size: 18),
-                    label: const Text('Selesai'),
+                  child: Tooltip(
+                    message: 'Selesai',
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC62828), minimumSize: const Size(0, 46)),
+                      onPressed: () => _berhenti(),
+                      child: const Icon(Icons.stop_rounded, size: 28, semanticLabel: 'Selesai'),
+                    ),
                   ),
                 ),
               ]),
