@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'catatan.dart';
 import 'kiblat.dart';
+import 'hijriah.dart';
 import 'offline.dart';
 import 'sholat.dart';
 
@@ -472,6 +473,9 @@ class _HalamanUtamaState extends State<HalamanUtama> {
     _ambilJadwal();
     SholatApp.i.mulai();
     CatatanApp.i.muat();
+    Hijriah.i.muat().then((_) {
+      if (mounted) setState(() {});
+    });
     Future.delayed(const Duration(milliseconds: 1500), () {
       if (mounted && Atur.i.iklan) tampilkanIklan(context);
     });
@@ -510,6 +514,10 @@ class _HalamanUtamaState extends State<HalamanUtama> {
         for (final e in semua)
           if ('${e['tanggal']}'.compareTo(hariIni) >= 0 && e['kosong'] != true && '${e['nama_tempat'] ?? ''}'.trim().isNotEmpty) e,
       ];
+      // tanggal Hijriah beranda disamakan dengan tanggal Hijriah jadwal di website
+      Hijriah.i.pelajariDariJadwal(semua, hariIni).then((_) {
+        if (mounted) setState(() {});
+      });
       // jadwal mendatang disimpan di Android -> pengingat tetap muncul walau aplikasi ditutup
       simpanJadwalNotif(akan);
       final lain = [for (final e in akan) if ('${e['tanggal']}' != hariIni) e];
@@ -584,6 +592,61 @@ class _HalamanUtamaState extends State<HalamanUtama> {
   /// jadwal, dll. kecuali foto galeri) sehingga tetap bisa dibuka saat offline.
   void _mulaiSinkron() => SinkronOffline.i.otomatis();
 
+  /// Tekan lama tanggal Hijriah: koreksi ±1 hari (bila berbeda dengan pengumuman setempat).
+  Future<void> _aturHijriah() async {
+    final h = Hijriah.i;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, ulang) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('Koreksi Tanggal Hijriah', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kMaroon)),
+              const SizedBox(height: 6),
+              const Text('Sesuaikan bila berbeda dengan penetapan awal bulan (rukyah/Kemenag).',
+                  textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 12.5)),
+              const SizedBox(height: 14),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                IconButton.filledTonal(
+                  tooltip: 'Mundur 1 hari',
+                  onPressed: h.koreksi <= -2 ? null : () async {
+                    await h.aturManual(h.koreksi - 1);
+                    ulang(() {});
+                  },
+                  icon: const Icon(Icons.remove_rounded),
+                ),
+                const SizedBox(width: 14),
+                Text('${h.untuk(_sekarangWib())}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                const SizedBox(width: 14),
+                IconButton.filledTonal(
+                  tooltip: 'Maju 1 hari',
+                  onPressed: h.koreksi >= 2 ? null : () async {
+                    await h.aturManual(h.koreksi + 1);
+                    ulang(() {});
+                  },
+                  icon: const Icon(Icons.add_rounded),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              if (h.manual)
+                TextButton.icon(
+                  onPressed: () async {
+                    await h.aturManual(null);
+                    ulang(() {});
+                  },
+                  icon: const Icon(Icons.sync_rounded),
+                  label: const Text('Kembali otomatis (ikut website)'),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _t?.cancel();
@@ -644,24 +707,53 @@ class _HalamanUtamaState extends State<HalamanUtama> {
               padding: const EdgeInsets.only(right: 8),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: t.aksen.withValues(alpha: 0.3)),
                 ),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                    Text('${_dua(_wib.hour)}:${_dua(_wib.minute)}:${_dua(_wib.second)}',
-                        style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800, height: 1, fontFeatures: [FontFeature.tabularFigures()])),
-                    const SizedBox(width: 3),
-                    Text('WIB', style: TextStyle(color: t.aksen, fontWeight: FontWeight.w800, fontSize: 9, letterSpacing: 1)),
-                    Container(width: 1, height: 16, margin: const EdgeInsets.symmetric(horizontal: 10), color: t.aksen.withValues(alpha: 0.5)),
-                    Text('${_hari[_wib.weekday - 1]} ${pasaranJawa(_wib)}, ${_wib.day} ${_bulan[_wib.month - 1]} ${_wib.year}',
-                        style: const TextStyle(color: Color(0xFFF1DCD2), fontWeight: FontWeight.w600, fontSize: 13)),
-                  ]),
-                ),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                  // jam:menit:detik WIB sebaris, tingginya mengikuti 2 baris tanggal di kanan
+                  SizedBox(
+                    height: 34,
+                    child: FittedBox(
+                      fit: BoxFit.fitHeight,
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+                        Text('${_dua(_wib.hour)}:${_dua(_wib.minute)}:${_dua(_wib.second)}',
+                            style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w900, height: 1.1, fontFeatures: [FontFeature.tabularFigures()])),
+                        const SizedBox(width: 4),
+                        Text('WIB', style: TextStyle(color: t.aksen, fontWeight: FontWeight.w800, fontSize: 11, letterSpacing: 1)),
+                      ]),
+                    ),
+                  ),
+                  Container(width: 1, height: 30, margin: const EdgeInsets.symmetric(horizontal: 10), color: t.aksen.withValues(alpha: 0.45)),
+                  // baris 1: hari pasaran, tanggal Masehi; baris 2: tanggal Hijriah (kecil)
+                  Expanded(
+                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text('${_hari[_wib.weekday - 1]} ${pasaranJawa(_wib)}, ${_wib.day} ${_bulan[_wib.month - 1]} ${_wib.year}',
+                            style: const TextStyle(color: Color(0xFFF1DCD2), fontWeight: FontWeight.w700, fontSize: 13.5)),
+                      ),
+                      const SizedBox(height: 2),
+                      GestureDetector(
+                        onLongPress: _aturHijriah,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.nightlight_round, size: 11, color: t.aksen),
+                            const SizedBox(width: 3),
+                            Text('${Hijriah.i.untuk(_wib)}',
+                                style: TextStyle(color: t.aksen, fontWeight: FontWeight.w800, fontSize: 11, letterSpacing: .3)),
+                          ]),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ]),
               ),
             ),
           ],
