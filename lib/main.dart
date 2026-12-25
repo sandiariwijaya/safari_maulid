@@ -722,7 +722,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
                 child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
                   // jam:menit:detik WIB sebaris, tingginya mengikuti 2 baris tanggal di kanan
                   SizedBox(
-                    height: 34,
+                    height: 24,
                     child: FittedBox(
                       fit: BoxFit.fitHeight,
                       child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
@@ -733,7 +733,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
                       ]),
                     ),
                   ),
-                  Container(width: 1, height: 30, margin: const EdgeInsets.symmetric(horizontal: 10), color: t.aksen.withValues(alpha: 0.45)),
+                  Container(width: 1, height: 34, margin: const EdgeInsets.symmetric(horizontal: 10), color: t.aksen.withValues(alpha: 0.45)),
                   // baris 1: hari pasaran, tanggal Masehi; baris 2: tanggal Hijriah (kecil)
                   Expanded(
                     child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -741,7 +741,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
                         child: Text('${_hari[_wib.weekday - 1]} ${pasaranJawa(_wib)}, ${_wib.day} ${_bulan[_wib.month - 1]} ${_wib.year}',
-                            style: const TextStyle(color: Color(0xFFF1DCD2), fontWeight: FontWeight.w700, fontSize: 13.5)),
+                            style: const TextStyle(color: Color(0xFFF1DCD2), fontWeight: FontWeight.w700, fontSize: 15.5)),
                       ),
                       const SizedBox(height: 2),
                       GestureDetector(
@@ -749,12 +749,8 @@ class _HalamanUtamaState extends State<HalamanUtama> {
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Icon(Icons.nightlight_round, size: 11, color: t.aksen),
-                            const SizedBox(width: 3),
-                            Text('${Hijriah.i.untuk(_wib)}',
-                                style: TextStyle(color: t.aksen, fontWeight: FontWeight.w800, fontSize: 11, letterSpacing: .3)),
-                          ]),
+                          child: Text('${Hijriah.i.untuk(_wib)}',
+                              style: TextStyle(color: t.aksen, fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: .3)),
                         ),
                       ),
                     ]),
@@ -1742,7 +1738,6 @@ class HalamanPengaturan extends StatelessWidget {
                     SwitchListTile(
                       secondary: Icon(Icons.campaign_outlined, color: t.utama),
                       title: const Text('Iklan saat aplikasi dibuka', style: TextStyle(fontWeight: FontWeight.w600)),
-                      subtitle: const Text('Info Kalender Safari Maulid'),
                       value: a.iklan,
                       activeTrackColor: t.utama,
                       onChanged: (v) => a.ubah((x) => x.iklan = v),

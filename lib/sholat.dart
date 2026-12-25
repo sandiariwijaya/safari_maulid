@@ -10,6 +10,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' show HeadlessInAppWebView, InAppWebViewSettings, URLRequest, WebUri;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -849,30 +850,105 @@ Future<Map<String, dynamic>?> _dataIklan() async {
   return null;
 }
 
+/// Gambar iklan: alamat internet biasa, atau data:image/... (hasil ambil lewat WebView).
+final Map<String, MemoryImage> _gambarMemori = {};
+ImageProvider gambarIklan(String g) {
+  if (g.startsWith('data:')) {
+    return _gambarMemori.putIfAbsent(g, () => MemoryImage(base64Decode(g.substring(g.indexOf(',') + 1))));
+  }
+  return NetworkImage(g, headers: kHeaderGambar);
+}
+
+/// Cadangan bila permintaan langsung ditolak proteksi hosting: data & gambar iklan diambil
+/// lewat WebView tersembunyi (lolos verifikasi seperti browser biasa).
+Future<Map<String, dynamic>?> _iklanLewatWeb() async {
+  final selesai = Completer<Map<String, dynamic>?>();
+  final hw = HeadlessInAppWebView(
+    initialUrlRequest: URLRequest(url: WebUri('${kWeb}api.php?r=iklan&w=${DateTime.now().millisecondsSinceEpoch}')),
+    initialSettings: InAppWebViewSettings(javaScriptEnabled: true, domStorageEnabled: true, applicationNameForUserAgent: kUa),
+    onLoadStop: (c, url) async {
+      if (selesai.isCompleted) return;
+      try {
+        final teks = await c.evaluateJavascript(source: 'document.body ? document.body.innerText : ""');
+        final j = jsonDecode('$teks');
+        if (j is! Map || j['data'] is! Map) return;
+        final d = Map<String, dynamic>.from(j['data'] as Map);
+        final urls = [for (final g in (d['gambar'] as List? ?? const [])) '$g'.replaceFirst('http://', 'https://')];
+        final r = await c.callAsyncJavaScript(functionBody: '''
+          const hasil = [];
+          for (const u of urls) {
+            try {
+              const b = await (await fetch(u, {credentials: 'include'})).blob();
+              hasil.push(await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ok(''); f.readAsDataURL(b); }));
+            } catch (e) { hasil.push(''); }
+          }
+          return hasil;''', arguments: {'urls': urls});
+        final daftar = [for (final x in (r?.value as List? ?? const [])) if ('$x'.startsWith('data:image')) '$x'];
+        d['_gambar'] = daftar;
+        if (!selesai.isCompleted) selesai.complete(d);
+      } catch (_) {
+        // masih halaman verifikasi hosting: tunggu pengalihan berikutnya
+      }
+    },
+  );
+  try {
+    await hw.run();
+    return await selesai.future.timeout(const Duration(seconds: 25), onTimeout: () => null);
+  } catch (_) {
+    return null;
+  } finally {
+    try {
+      await hw.dispose();
+    } catch (_) {}
+  }
+}
+
+Future<bool> _bisaDimuat(BuildContext context, String g) async {
+  var gagal = false;
+  try {
+    await precacheImage(gambarIklan(g), context, onError: (e, st) => gagal = true).timeout(const Duration(seconds: 8));
+  } catch (_) {
+    gagal = true;
+  }
+  return !gagal;
+}
+
 Future<void> tampilkanIklan(BuildContext context) async {
   if (_iklanSudah) return;
   _iklanSudah = true;
   try {
-    final d = await _dataIklan();
-    if (d == null || !_benar(d['aktif'])) return;
-    final gambar = [
+    var d = await _dataIklan();
+    Map<String, dynamic>? lewatWeb;
+    if (d == null) {
+      lewatWeb = await _iklanLewatWeb();
+      d = lewatWeb;
+    }
+    if (d == null) {
+      _iklanSudah = false; // coba lagi saat aplikasi dibuka berikutnya
+      return;
+    }
+    if (!_benar(d['aktif'])) return;
+    var gambar = [
       for (final g in (d['gambar'] as List? ?? const []))
         if ('$g'.isNotEmpty) '$g'.startsWith('http://') && !'$g'.contains('localhost') ? '$g'.replaceFirst('http://', 'https://') : '$g'
     ];
+    if (lewatWeb != null) gambar = [for (final g in (lewatWeb['_gambar'] as List? ?? const [])) '$g'];
     if (gambar.isEmpty || !context.mounted) return;
-    // muat gambar pertama dulu agar iklan tidak tampil kosong (maks. 6 detik)
-    var gagal = false;
-    try {
-      await precacheImage(NetworkImage(gambar.first, headers: kHeaderGambar), context, onError: (e, st) => gagal = true)
-          .timeout(const Duration(seconds: 8));
-    } catch (_) {
-      gagal = true;
+    // muat gambar pertama dulu agar iklan tidak tampil kosong
+    var ok = await _bisaDimuat(context, gambar.first);
+    if (!ok && lewatWeb == null && context.mounted) {
+      lewatWeb = await _iklanLewatWeb();
+      final g2 = [for (final g in (lewatWeb?['_gambar'] as List? ?? const [])) '$g'];
+      if (g2.isNotEmpty && context.mounted) {
+        gambar = g2;
+        ok = await _bisaDimuat(context, gambar.first);
+      }
     }
-    // gambar tidak bisa dimuat (internet/hosting): jangan tampilkan iklan kosong, coba lagi lain kali
-    if (gagal) {
+    if (!ok) {
       _iklanSudah = false;
       return;
     }
+    final data = d;
     // tunggu sampai halaman depan benar-benar tampil (mis. selesai dialog izin / animasi)
     for (var i = 0; i < 40; i++) {
       if (!context.mounted) return;
@@ -886,7 +962,7 @@ Future<void> tampilkanIklan(BuildContext context) async {
       barrierLabel: 'Tutup',
       barrierColor: Colors.black.withValues(alpha: .62),
       transitionDuration: const Duration(milliseconds: 320),
-      pageBuilder: (c, a1, a2) => _Iklan(data: d, gambar: gambar),
+      pageBuilder: (c, a1, a2) => _Iklan(data: data, gambar: gambar),
       transitionBuilder: (c, anim, a2, child) => FadeTransition(
         opacity: anim,
         child: ScaleTransition(scale: Tween(begin: .88, end: 1.0).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutBack)), child: child),
@@ -913,7 +989,7 @@ class _IklanState extends State<_Iklan> with SingleTickerProviderStateMixin {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (final g in widget.gambar.skip(1)) {
-        precacheImage(NetworkImage(g, headers: kHeaderGambar), context);
+        precacheImage(gambarIklan(g), context);
       }
     });
     if (widget.gambar.length > 1) {
@@ -1018,7 +1094,7 @@ class _IklanState extends State<_Iklan> with SingleTickerProviderStateMixin {
           child: Padding(
             key: ValueKey(_ke),
             padding: const EdgeInsets.all(8),
-            child: Image.network(widget.gambar[_ke], fit: BoxFit.contain, headers: kHeaderGambar,
+            child: Image(image: gambarIklan(widget.gambar[_ke]), fit: BoxFit.contain,
                 errorBuilder: (c, e, s) => const Center(child: Icon(Icons.image_not_supported_outlined, color: kMuted))),
           ),
         ),
