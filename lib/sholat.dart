@@ -838,7 +838,7 @@ Future<Map<String, dynamic>?> _dataIklan() async {
   } catch (_) {}
   try {
     final hc = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-    hc.userAgent = kUa;
+    hc.userAgent = kUaHttp;
     final req = await hc.getUrl(Uri.parse('${kWeb}api.php?r=iklan&t=${DateTime.now().millisecondsSinceEpoch ~/ 60000}'));
     final res = await req.close().timeout(const Duration(seconds: 8));
     final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 8));
@@ -865,9 +865,18 @@ Future<void> tampilkanIklan(BuildContext context) async {
     ];
     if (gambar.isEmpty || !context.mounted) return;
     // muat gambar pertama dulu agar iklan tidak tampil kosong (maks. 6 detik)
+    var gagal = false;
     try {
-      await precacheImage(NetworkImage(gambar.first), context).timeout(const Duration(seconds: 6));
-    } catch (_) {}
+      await precacheImage(NetworkImage(gambar.first, headers: kHeaderGambar), context, onError: (e, st) => gagal = true)
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {
+      gagal = true;
+    }
+    // gambar tidak bisa dimuat (internet/hosting): jangan tampilkan iklan kosong, coba lagi lain kali
+    if (gagal) {
+      _iklanSudah = false;
+      return;
+    }
     // tunggu sampai halaman depan benar-benar tampil (mis. selesai dialog izin / animasi)
     for (var i = 0; i < 40; i++) {
       if (!context.mounted) return;
@@ -908,7 +917,7 @@ class _IklanState extends State<_Iklan> with SingleTickerProviderStateMixin {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (final g in widget.gambar.skip(1)) {
-        precacheImage(NetworkImage(g), context);
+        precacheImage(NetworkImage(g, headers: kHeaderGambar), context);
       }
     });
     if (widget.gambar.length > 1) {
@@ -1013,7 +1022,7 @@ class _IklanState extends State<_Iklan> with SingleTickerProviderStateMixin {
           child: Padding(
             key: ValueKey(_ke),
             padding: const EdgeInsets.all(8),
-            child: Image.network(widget.gambar[_ke], fit: BoxFit.contain,
+            child: Image.network(widget.gambar[_ke], fit: BoxFit.contain, headers: kHeaderGambar,
                 errorBuilder: (c, e, s) => const Center(child: Icon(Icons.image_not_supported_outlined, color: kMuted))),
           ),
         ),

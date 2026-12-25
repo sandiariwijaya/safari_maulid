@@ -22,6 +22,12 @@ import 'sholat.dart';
 /// dan tersimpan otomatis di HP untuk dibuka saat offline.
 const String kWeb = 'https://safarimaulid.web.id/';
 const String kUa = 'SafariMaulidApp/2.3';
+
+/// User-Agent untuk permintaan langsung dari aplikasi (data & gambar). Dibuat mirip browser HP
+/// agar tidak dianggap bot oleh proteksi hosting (Imunify360), tetap memuat penanda aplikasi.
+const String kUaHttp = 'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) '
+    'Chrome/124.0.0.0 Mobile Safari/537.36 $kUa';
+const Map<String, String> kHeaderGambar = {'User-Agent': kUaHttp};
 const String kVersi = '2.6.0';
 
 /// Versi Play Store: tombol login admin disembunyikan (admin cukup lewat browser).
@@ -487,7 +493,7 @@ class _HalamanUtamaState extends State<HalamanUtama> {
   Future<void> _ambilJadwal() async {
     try {
       final hc = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-      hc.userAgent = kUa;
+      hc.userAgent = kUaHttp;
       String body;
       final p = await SharedPreferences.getInstance();
       try {
@@ -1978,7 +1984,7 @@ class _HalamanWebState extends State<HalamanWeb> {
         final st = await Permission.storage.status;
         if (!st.isGranted) await Permission.storage.request();
       }
-      final berkas = await kUnduh.invokeMethod<String>('unduh', {'url': url, 'nama': nama, 'ua': kUa});
+      final berkas = await kUnduh.invokeMethod<String>('unduh', {'url': url, 'nama': nama, 'ua': kUaHttp});
       _pesan('Mengunduh ${berkas ?? 'berkas'}… lihat di notifikasi / Galeri');
       return true;
     } catch (_) {
