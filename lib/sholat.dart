@@ -831,11 +831,6 @@ bool _benar(dynamic v) => v == true || v == 1 || v == '1' || v == 'true';
 /// bisa tampil saat internet lambat/terputus.
 Future<Map<String, dynamic>?> _dataIklan() async {
   final p = await SharedPreferences.getInstance();
-  Map<String, dynamic>? simpan;
-  try {
-    final c = p.getString('cache_iklan');
-    if (c != null) simpan = Map<String, dynamic>.from(jsonDecode(c) as Map);
-  } catch (_) {}
   try {
     final hc = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     hc.userAgent = kUaHttp;
@@ -850,7 +845,8 @@ Future<Map<String, dynamic>?> _dataIklan() async {
       return d;
     }
   } catch (_) {}
-  return simpan;
+  // tidak bisa mengambil data terbaru: iklan tidak ditampilkan (data lama bisa saja sudah dimatikan admin)
+  return null;
 }
 
 Future<void> tampilkanIklan(BuildContext context) async {
